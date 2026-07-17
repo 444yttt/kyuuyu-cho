@@ -1,0 +1,7491 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:csv/csv.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_cropper/image_cropper.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  runApp(const KyuuyuChoApp());
+}
+
+@immutable
+class _AppPalette {
+  const _AppPalette({
+    required this.brightness,
+    required this.luxuryBlack,
+    required this.surface,
+    required this.panel,
+    required this.panelSoft,
+    required this.ink,
+    required this.muted,
+    required this.line,
+    required this.blue,
+    required this.onAccent,
+    required this.deepSlate,
+    required this.goldAccent,
+    required this.deepRed,
+  });
+
+  final Brightness brightness;
+  final Color luxuryBlack;
+  final Color surface;
+  final Color panel;
+  final Color panelSoft;
+  final Color ink;
+  final Color muted;
+  final Color line;
+  final Color blue;
+  final Color onAccent;
+  final Color deepSlate;
+  final Color goldAccent;
+  final Color deepRed;
+}
+
+const _darkPalette = _AppPalette(
+  brightness: Brightness.dark,
+  luxuryBlack: Color(0xFF020807),
+  surface: Color(0xFF07110E),
+  panel: Color(0xFF0E1A17),
+  panelSoft: Color(0xFF14231F),
+  ink: Color(0xFFF5F8F4),
+  muted: Color(0xFFA8B8B3),
+  line: Color(0xFF253831),
+  blue: Color(0xFFC7E3F6),
+  onAccent: Color(0xFF06120D),
+  deepSlate: Color(0xFF41504A),
+  goldAccent: Color(0xFFB3812A),
+  deepRed: Color(0xFFA01A1F),
+);
+
+const _lightPalette = _AppPalette(
+  brightness: Brightness.light,
+  luxuryBlack: Color(0xFFF6F9FA),
+  surface: Color(0xFFFFFFFF),
+  panel: Color(0xFFEEF5F7),
+  panelSoft: Color(0xFFE3EDF1),
+  ink: Color(0xFF061014),
+  muted: Color(0xFF64747A),
+  line: Color(0xFFD2E1E6),
+  blue: Color(0xFF006B95),
+  onAccent: Color(0xFFF8FCFF),
+  deepSlate: Color(0xFF76858C),
+  goldAccent: Color(0xFFB3812A),
+  deepRed: Color(0xFFA01A1F),
+);
+
+Color _luxuryBlack = _darkPalette.luxuryBlack;
+Color _surface = _darkPalette.surface;
+Color _panel = _darkPalette.panel;
+Color _panelSoft = _darkPalette.panelSoft;
+Color _ink = _darkPalette.ink;
+Color _muted = _darkPalette.muted;
+Color _line = _darkPalette.line;
+Color _blue = _darkPalette.blue;
+Color _onAccent = _darkPalette.onAccent;
+Color _deepSlate = _darkPalette.deepSlate;
+Color _goldAccent = _darkPalette.goldAccent;
+Color _deepRed = _darkPalette.deepRed;
+Brightness _activeBrightness = Brightness.dark;
+const _bodyFont = 'ElmsSans';
+const _displayFont = 'ElmsSans';
+const double _space4 = 4;
+const double _space8 = 8;
+const double _space12 = 12;
+const double _space16 = 16;
+const double _space20 = 20;
+const double _space24 = 24;
+const double _space28 = 28;
+const double _screenPadding = _space20;
+const double _tileGap = 10;
+const double _sectionGap = 26;
+const double _cardPadding = _space16;
+const double _headerIndicatorGap = 16;
+const double _vehicleHeaderTopGap = _space20;
+const double _recordSheetTopPadding = _space28;
+const double _recordSheetBottomPadding = 44;
+const double _radiusSm = 8;
+const double _radiusPill = 999;
+const _recordsKey = 'fuel_records';
+const _carsKey = 'cars';
+const _selectedCarKey = 'selected_car';
+const _setupCompleteKey = 'setup_complete';
+const _proUnlockedKey = 'pro_unlocked';
+const _themePreferenceKey = 'theme_preference';
+const _languagePreferenceKey = 'language_preference';
+const _unitPreferenceKey = 'unit_preference';
+const _backupVersion = 1;
+const _proProductId = 'jp.ayato.kyuuyuCho.pro';
+String? _documentsDirectoryPath;
+Locale _activeLocale = const Locale('ja', 'JP');
+_MeasurementSystem _activeMeasurementSystem = _MeasurementSystem.metric;
+
+enum _TapHaptic { selection, light, medium }
+
+void _playTapHaptic(_TapHaptic haptic) {
+  switch (haptic) {
+    case _TapHaptic.selection:
+      HapticFeedback.selectionClick();
+    case _TapHaptic.light:
+      HapticFeedback.lightImpact();
+    case _TapHaptic.medium:
+      HapticFeedback.mediumImpact();
+  }
+}
+
+void _applyAppPalette(Brightness brightness) {
+  final palette = brightness == Brightness.light ? _lightPalette : _darkPalette;
+  _activeBrightness = brightness;
+  _luxuryBlack = palette.luxuryBlack;
+  _surface = palette.surface;
+  _panel = palette.panel;
+  _panelSoft = palette.panelSoft;
+  _ink = palette.ink;
+  _muted = palette.muted;
+  _line = palette.line;
+  _blue = palette.blue;
+  _onAccent = palette.onAccent;
+  _deepSlate = palette.deepSlate;
+  _goldAccent = palette.goldAccent;
+  _deepRed = palette.deepRed;
+}
+
+bool get _isLightMode => _activeBrightness == Brightness.light;
+
+Color _shadowColor(double alpha) =>
+    (_isLightMode ? const Color(0xFF0C2A36) : const Color(0xFF000000))
+        .withValues(alpha: alpha);
+
+Color get _dangerSurface =>
+    _isLightMode ? const Color(0xFFFFEAEC) : const Color(0xFF281113);
+
+Color get _dangerLine =>
+    _isLightMode ? const Color(0xFFE7B4B8) : const Color(0xFF5B1A1E);
+
+Color get _dangerForeground => _isLightMode ? const Color(0xFFFFFFFF) : _ink;
+
+Color get _photoChipBackground =>
+    _isLightMode ? const Color(0xEEFFFFFF) : const Color(0xB8000000);
+
+Color get _photoChipForeground => _isLightMode ? const Color(0xFF061014) : _ink;
+
+List<Color> get _recordButtonGradientColors => _isLightMode
+    ? const [Color(0xFF0088B8), Color(0xFF006B95)]
+    : [const Color(0xFFEAF7FF), _blue];
+
+Color get _recordButtonBorderColor =>
+    _isLightMode ? const Color(0xFFD9F1FA) : const Color(0xFFF8FCFF);
+
+enum AppLanguagePreference {
+  system,
+  japanese,
+  english;
+
+  Locale? get locale {
+    return switch (this) {
+      AppLanguagePreference.system => null,
+      AppLanguagePreference.japanese => const Locale('ja', 'JP'),
+      AppLanguagePreference.english => const Locale('en', 'US'),
+    };
+  }
+
+  Locale effectiveLocale(Locale platformLocale) {
+    if (this != AppLanguagePreference.system) {
+      return locale!;
+    }
+    return platformLocale.languageCode == 'ja'
+        ? const Locale('ja', 'JP')
+        : const Locale('en', 'US');
+  }
+
+  String get label {
+    return switch (this) {
+      AppLanguagePreference.system => _strings.systemSetting,
+      AppLanguagePreference.japanese => _strings.japanese,
+      AppLanguagePreference.english => _strings.english,
+    };
+  }
+
+  String get subtitle {
+    return switch (this) {
+      AppLanguagePreference.system => _strings.languageSystemSubtitle,
+      AppLanguagePreference.japanese => _strings.japaneseSubtitle,
+      AppLanguagePreference.english => _strings.englishSubtitle,
+    };
+  }
+
+  static AppLanguagePreference fromStoredValue(String? value) {
+    return AppLanguagePreference.values.firstWhere(
+      (preference) => preference.name == value,
+      orElse: () => AppLanguagePreference.japanese,
+    );
+  }
+}
+
+enum AppUnitPreference {
+  system,
+  metric,
+  us;
+
+  _MeasurementSystem _effectiveSystem(Locale locale) {
+    return switch (this) {
+      AppUnitPreference.system =>
+        locale.countryCode == 'US'
+            ? _MeasurementSystem.us
+            : _MeasurementSystem.metric,
+      AppUnitPreference.metric => _MeasurementSystem.metric,
+      AppUnitPreference.us => _MeasurementSystem.us,
+    };
+  }
+
+  String get label {
+    return switch (this) {
+      AppUnitPreference.system => _strings.systemSetting,
+      AppUnitPreference.metric => _strings.metricUnits,
+      AppUnitPreference.us => _strings.usUnits,
+    };
+  }
+
+  String get subtitle {
+    return switch (this) {
+      AppUnitPreference.system => _strings.unitSystemSubtitle,
+      AppUnitPreference.metric => _strings.metricUnitsSubtitle,
+      AppUnitPreference.us => _strings.usUnitsSubtitle,
+    };
+  }
+
+  static AppUnitPreference fromStoredValue(String? value) {
+    return AppUnitPreference.values.firstWhere(
+      (preference) => preference.name == value,
+      orElse: () => AppUnitPreference.system,
+    );
+  }
+}
+
+enum _MeasurementSystem { metric, us }
+
+class _AppStrings {
+  const _AppStrings(this.isJapanese);
+
+  final bool isJapanese;
+
+  String get appTitle => isJapanese ? '給油帳' : 'Fuel Log';
+  String get systemSetting => isJapanese ? 'システム設定' : 'System';
+  String get japanese => isJapanese ? '日本語' : 'Japanese';
+  String get english => isJapanese ? '英語' : 'English';
+  String get languageSystemSubtitle =>
+      isJapanese ? '端末の言語設定に合わせます' : 'Follow the device language';
+  String get japaneseSubtitle =>
+      isJapanese ? '日本語で表示します' : 'Display in Japanese';
+  String get englishSubtitle => isJapanese ? '英語で表示します' : 'Display in English';
+  String get unitSystemSubtitle =>
+      isJapanese ? '地域設定に合わせて単位を切り替えます' : 'Follow regional units';
+  String get metricUnits => isJapanese ? 'メートル法' : 'Metric';
+  String get metricUnitsSubtitle =>
+      isJapanese ? 'km・L・km/Lで表示します' : 'Show km, L, and km/L';
+  String get usUnits => isJapanese ? '米国単位' : 'US';
+  String get usUnitsSubtitle =>
+      isJapanese ? 'mile・gal・mpgで表示します' : 'Show mi, gal, and mpg';
+  String get themeSystemSubtitle =>
+      isJapanese ? '端末の外観設定に合わせます' : 'Follow the device appearance';
+  String get themeDarkSubtitle =>
+      isJapanese ? '黒基調の表示を固定します' : 'Always use dark appearance';
+  String get themeLightSubtitle =>
+      isJapanese ? '明るい表示を固定します' : 'Always use light appearance';
+  String get dark => isJapanese ? 'ダーク' : 'Dark';
+  String get light => isJapanese ? 'ライト' : 'Light';
+  String get language => isJapanese ? '言語' : 'Language';
+  String get units => isJapanese ? '単位' : 'Units';
+  String get settings => isJapanese ? '設定' : 'Settings';
+  String get display => isJapanese ? '表示' : 'Display';
+  String get displayMode => isJapanese ? '表示モード' : 'Appearance';
+  String get noFuelRecordsForCar =>
+      isJapanese ? 'この車の給油記録はまだありません' : 'No fuel records for this vehicle yet';
+  String get latestFuel => isJapanese ? '最終給油' : 'Last fill-up';
+  String get averageEfficiency => isJapanese ? '平均燃費' : 'Average';
+  String get totalVolume => isJapanese ? '総給油量' : 'Total fuel';
+  String get showEfficiencyDetail =>
+      isJapanese ? '燃費詳細を表示' : 'View efficiency detail';
+  String get includesReference => isJapanese ? '参考含む' : 'Includes reference';
+  String get fullTankMethod => isJapanese ? '満タン法' : 'Full-tank';
+  String get reference => isJapanese ? '参考' : 'Reference';
+  String get thisMonth => isJapanese ? '今月' : 'Month';
+  String get thisYear => isJapanese ? '今年' : 'Year';
+  String get receipts => isJapanese ? 'レシート' : 'Receipts';
+  String receiptCount(int count) => isJapanese ? '$count件' : '$count';
+  String get waitingCalculation => isJapanese ? '計算待ち' : 'Waiting';
+  String get receiptSaved => isJapanese ? 'レシート保存済み' : 'Receipt saved';
+  String get noReceipt => isJapanese ? 'レシートなし' : 'No receipt';
+  String get noSavedReceipts =>
+      isJapanese ? '保存済みレシートはまだありません' : 'No saved receipts yet';
+  String get fuelHistory => isJapanese ? '給油履歴' : 'Fuel history';
+  String get fuelEfficiency => isJapanese ? '燃費' : 'Efficiency';
+  String get average => isJapanese ? '平均' : 'Average';
+  String get previous => isJapanese ? '前回' : 'Previous';
+  String get best => isJapanese ? 'ベスト' : 'Best';
+  String get trend => isJapanese ? '推移' : 'Trend';
+  String fullTankReferenceCount(int fullTank, int reference) {
+    return isJapanese
+        ? '満タン法 $fullTank ・ 参考 $reference'
+        : 'Full-tank $fullTank ・ Reference $reference';
+  }
+
+  String get efficiencyEmptyHint => isJapanese
+      ? 'ODOが異なる記録が2件以上あると表示します'
+      : 'Shown after two records with different ODO readings';
+  String get efficiencyRuleNote => isJapanese
+      ? '満タン同士の記録は満タン法、それ以外は給油量から算出した参考燃費として扱います。'
+      : 'Full-to-full records use the full-tank method. Others are saved as reference efficiency.';
+  String get recordsByFill => isJapanese ? '記録別' : 'By record';
+  String get noEfficiencyRecords => isJapanese
+      ? '燃費を計算できる記録がありません'
+      : 'No records can calculate efficiency yet';
+  String get summary => isJapanese ? '集計' : 'Stats';
+  String get monthlyFuelCost => isJapanese ? '月別ガソリン代' : 'Monthly fuel cost';
+  String get byVehicle => isJapanese ? '車両別' : 'By vehicle';
+  String get recordCount => isJapanese ? '記録件数' : 'Records';
+  String get totalCost => isJapanese ? '総額' : 'Total';
+  String get noModel => isJapanese ? '車種未設定' : 'No model';
+  String recordTimes(int count) => isJapanese ? '$count回' : '$count records';
+  String count(int count) => isJapanese ? '$count件' : '$count';
+  String get close => isJapanese ? '閉じる' : 'Close';
+  String get selectLanguage => isJapanese ? '言語を選択' : 'Select language';
+  String get selectUnits => isJapanese ? '単位を選択' : 'Select units';
+  String get odometer => isJapanese ? 'オドメーター' : 'Odometer';
+  String get fuelAmount => isJapanese ? '給油量' : 'Fuel';
+  String get amount => isJapanese ? '金額' : 'Amount';
+  String get date => isJapanese ? '日付' : 'Date';
+  String get vehicle => isJapanese ? '車両' : 'Vehicle';
+  String get note => isJapanese ? 'メモ' : 'Note';
+  String get personal => isJapanese ? '個人' : 'Personal';
+  String get business => isJapanese ? '経費' : 'Business';
+  String get split => isJapanese ? '按分' : 'Split';
+  String get fullTank => isJapanese ? '満タン' : 'Full tank';
+  String get fullTankSubtitle =>
+      isJapanese ? '満タン法で計算' : 'Use full-tank method';
+  String get referenceFuelSubtitle =>
+      isJapanese ? '参考燃費で記録' : 'Save as reference efficiency';
+  String get attachReceipt => isJapanese ? '写真を添付' : 'Attach photo';
+  String get receiptSavedShort => isJapanese ? '写真を保存済み' : 'Photo saved';
+  String get recordFuel => isJapanese ? '給油を記録' : 'Add fuel';
+  String get editFuelRecord => isJapanese ? '給油記録を編集' : 'Edit fuel record';
+  String get noAmount => isJapanese ? '金額未入力' : 'No amount';
+  String get vsPrevious => isJapanese ? '前回比' : 'vs previous';
+  String get quickInputHint =>
+      isJapanese ? 'レシートを見ながら10秒で入力' : 'Enter it quickly from the receipt';
+  String get save => isJapanese ? '保存' : 'Save';
+  String get add => isJapanese ? '追加する' : 'Add';
+  String get saveAction => isJapanese ? '保存する' : 'Save';
+  String get deleteAction => isJapanese ? '削除する' : 'Delete';
+  String get cancel => isJapanese ? 'キャンセル' : 'Cancel';
+  String get selectVehicle => isJapanese ? '車両を選択' : 'Select vehicle';
+  String get selectDate => isJapanese ? '日付を選択' : 'Select date';
+  String get selectPhoto => isJapanese ? '写真を選択' : 'Select photo';
+  String get takePhoto => isJapanese ? '写真を撮る' : 'Take photo';
+  String get choosePhoto => isJapanese ? '写真から選ぶ' : 'Choose from photos';
+  String get adjustPhoto => isJapanese ? '写真を調整' : 'Adjust photo';
+  String get done => isJapanese ? '決定' : 'Done';
+  String get topVehicle => isJapanese ? 'トップに表示する車' : 'Home vehicle';
+  String get newRecordHint => isJapanese ? '新規記録はこちら' : 'New record';
+  String get firstFuelRecordPrompt =>
+      isJapanese ? '最初の給油記録を追加してください' : 'Add your first fuel record';
+  String get vehicles => isJapanese ? '車両' : 'Vehicles';
+  String get addVehicle => isJapanese ? '車両を追加' : 'Add vehicle';
+  String get editVehicle => isJapanese ? '車両を編集' : 'Edit vehicle';
+  String get addFourthVehicle => isJapanese ? '4台目以降を追加' : 'Add more vehicles';
+  String get unlockVehicleLimit =>
+      isJapanese ? 'Proで車両数の制限を解除' : 'Unlock more vehicles with Pro';
+  String get freeThreeVehicles =>
+      isJapanese ? '無料で3台まで登録できます' : 'Up to 3 vehicles are free';
+  String freeSlot(int index) =>
+      isJapanese ? '無料枠 $index/3' : 'Free slot $index/3';
+  String get vehicleName => isJapanese ? '車両名' : 'Vehicle name';
+  String get vehicleModelGrade => isJapanese ? '車種・グレード' : 'Model / grade';
+  String get deleteVehicle => isJapanese ? 'この車両を削除' : 'Delete this vehicle';
+  String get atLeastOneVehicle =>
+      isJapanese ? '車両は最低1台必要です' : 'At least one vehicle is required';
+  String get duplicateVehicle => isJapanese
+      ? '同じ車両名と車種・グレードの車両はすでに登録されています'
+      : 'A vehicle with the same name and model already exists';
+  String get deleteVehicleTitle => isJapanese ? '車両を削除' : 'Delete vehicle';
+  String deleteVehicleMessage(int relatedRecordCount) {
+    if (relatedRecordCount == 0) {
+      return isJapanese ? 'この車両を削除します。' : 'This vehicle will be deleted.';
+    }
+    return isJapanese
+        ? 'この車両と関連する給油記録 $relatedRecordCount件も削除します。この操作は取り消せません。'
+        : 'This vehicle and $relatedRecordCount related fuel records will be deleted. This cannot be undone.';
+  }
+
+  String get setFirstVehicle =>
+      isJapanese ? '最初の車両を設定' : 'Set up your first vehicle';
+  String get firstVehicleHint => isJapanese
+      ? '車両名だけでも始められます。写真はあとから設定できます。'
+      : 'You can start with only a vehicle name. Photos are optional.';
+  String get defaultVehicleName => isJapanese ? 'マイカー' : 'My car';
+  String get startApp => isJapanese ? '給油帳を始める' : 'Start Fuel Log';
+  String get changePhoto => isJapanese ? '写真を変更' : 'Change photo';
+  String get setVehiclePhoto => isJapanese ? '車の写真を設定' : 'Set vehicle photo';
+  String get optionalPhotoRatio =>
+      isJapanese ? '任意・3:2で表示' : 'Optional, shown at 3:2';
+  String get taxFiling => isJapanese ? '確定申告' : 'Tax filing';
+  String get expenseCategory => isJapanese ? '経費区分' : 'Expense category';
+  String get deductibleAmount => isJapanese ? '経費対象額' : 'Deductible amount';
+  String get csvExport => isJapanese ? 'CSV出力' : 'CSV export';
+  String get pdfReport => isJapanese ? 'PDFレポート' : 'PDF report';
+  String get receiptList => isJapanese ? 'レシート一覧' : 'Receipts';
+  String get data => isJapanese ? 'データ' : 'Data';
+  String get exportBackup => isJapanese ? 'バックアップを書き出す' : 'Export backup';
+  String get importBackup => isJapanese ? 'バックアップから復元' : 'Restore from backup';
+  String get iCloudSetupGuide =>
+      isJapanese ? 'iCloud設定ガイド' : 'iCloud setup guide';
+  String get privacy => isJapanese ? 'プライバシー' : 'Privacy';
+  String get debug => isJapanese ? 'デバッグ' : 'Debug';
+  String get loadSampleData => isJapanese ? 'サンプルデータを読み込み' : 'Load sample data';
+  String get resetAllData => isJapanese ? '全データを初期化' : 'Reset all data';
+  String get expenseCategoryEnabled => isJapanese
+      ? '給油記録で個人・経費・按分を選択できます'
+      : 'Choose personal, business, or split on each fuel record';
+  String get expenseCategoryLocked => isJapanese
+      ? '個人利用は無料、経費管理はPro'
+      : 'Personal use is free. Expense management is Pro.';
+  String get csvExportReady => isJapanese ? 'ローカルに保存します' : 'Save locally';
+  String get csvExportLocked =>
+      isJapanese ? '確定申告向けの出力はPro' : 'Tax filing exports are Pro';
+  String get pdfReportReady =>
+      isJapanese ? '今年の年間レポートを保存' : 'Save this year’s annual report';
+  String get pdfReportLocked => isJapanese ? '帳票出力はPro' : 'Reports are Pro';
+  String get receiptListReady =>
+      isJapanese ? '保存済みレシートを確認' : 'Review saved receipts';
+  String get receiptListLocked =>
+      isJapanese ? 'レシート管理はPro' : 'Receipt management is Pro';
+  String get exportBackupSubtitle => isJapanese
+      ? '車両・給油記録・画像を1ファイルに保存'
+      : 'Save vehicles, fuel records, and images in one file';
+  String get importBackupSubtitle =>
+      isJapanese ? '書き出した給油帳バックアップを読み込み' : 'Import an exported backup file';
+  String get iCloudSetupSubtitle => isJapanese
+      ? 'Apple Developer設定後に純正iCloudへ対応'
+      : 'Use native iCloud after Apple Developer setup';
+  String get privacySubtitle =>
+      isJapanese ? 'ログインなし・自社サーバーなし' : 'No login, no company server';
+  String get loadSampleDataSubtitle => isJapanese
+      ? 'レンジローバー・296・LMのデモ記録に置き換え'
+      : 'Replace with Range Rover, 296, and LM demo records';
+  String get resetAllDataSubtitle => isJapanese
+      ? '車両・給油記録・Pro状態を初期状態に戻す'
+      : 'Reset vehicles, fuel records, and Pro status';
+  String get proTitle => isJapanese ? '給油帳 Pro' : 'Fuel Log Pro';
+  String get proPitch => isJapanese
+      ? '確定申告向けの集計と車両管理を追加します。'
+      : 'Adds tax filing summaries and expanded vehicle management.';
+  String get proFeatureExpense =>
+      isJapanese ? '経費 / 個人 / 按分の区分' : 'Business / personal / split categories';
+  String get proFeatureExports =>
+      isJapanese ? '年間CSV・PDF出力' : 'Annual CSV and PDF exports';
+  String get proFeatureReceipts => isJapanese ? 'レシート一覧' : 'Receipt list';
+  String get proFeatureVehicles =>
+      isJapanese ? '4台目以降の車両追加' : 'Add a fourth vehicle and beyond';
+  String get loadingPrice => isJapanese ? '価格を取得中' : 'Loading price';
+  String get proActiveOnDevice =>
+      isJapanese ? 'この端末ではProが有効です' : 'Pro is active on this device';
+  String get appStoreAvailable =>
+      isJapanese ? 'App Storeで購入できます' : 'Available on the App Store';
+  String get appStoreConnecting =>
+      isJapanese ? 'App Storeへ接続中' : 'Connecting to the App Store';
+  String get proActive => isJapanese ? 'Pro有効化済み' : 'Pro active';
+  String get processing => isJapanese ? '処理中' : 'Processing';
+  String get buyPro => isJapanese ? 'Proを購入' : 'Buy Pro';
+  String get restorePurchase => isJapanese ? '購入を復元' : 'Restore purchase';
+  String get storeStatusFailed =>
+      isJapanese ? '購入状態を取得できませんでした' : 'Could not load purchase status';
+  String get appStoreUnavailable =>
+      isJapanese ? 'App Storeに接続できません' : 'Could not connect to the App Store';
+  String get proProductUnset => isJapanese
+      ? 'Pro商品がApp Store Connectで未設定です'
+      : 'The Pro product is not configured in App Store Connect';
+  String get proProductUnavailable =>
+      isJapanese ? 'Pro商品を取得できませんでした' : 'Could not load the Pro product';
+  String purchaseStartFailed(Object error) =>
+      isJapanese ? '購入を開始できませんでした: $error' : 'Could not start purchase: $error';
+  String get restoringPurchases =>
+      isJapanese ? '購入情報を復元しています' : 'Restoring purchases';
+  String get noPurchasesFound =>
+      isJapanese ? '復元できる購入が見つかりませんでした' : 'No restorable purchases were found';
+  String restoreFailed(Object error) => isJapanese
+      ? '購入を復元できませんでした: $error'
+      : 'Could not restore purchases: $error';
+  String get purchaseFailed => isJapanese ? '購入に失敗しました' : 'Purchase failed';
+  String get proActivated =>
+      isJapanese ? '給油帳 Proが有効になりました' : 'Fuel Log Pro is now active';
+  String get backupExported =>
+      isJapanese ? 'バックアップを書き出しました' : 'Backup exported';
+  String backupFailed(Object error) =>
+      isJapanese ? 'バックアップに失敗しました: $error' : 'Backup failed: $error';
+  String get importBackupMessage => isJapanese
+      ? '現在の車両・給油記録・レシート画像を、選択したバックアップの内容で置き換えます。'
+      : 'The selected backup will replace current vehicles, fuel records, and receipt images.';
+  String get chooseRestoreFile =>
+      isJapanese ? '復元ファイルを選ぶ' : 'Choose restore file';
+  String get invalidBackupFormat =>
+      isJapanese ? 'バックアップ形式が正しくありません' : 'Invalid backup format';
+  String get unsupportedBackupVersion => isJapanese
+      ? 'このバージョンでは読み込めないバックアップです'
+      : 'This backup cannot be imported by this version';
+  String get backupMissingVehicles => isJapanese
+      ? '車両データが含まれていません'
+      : 'The backup does not contain vehicle data';
+  String get backupRestored => isJapanese ? 'バックアップを復元しました' : 'Backup restored';
+  String restoreBackupFailed(Object error) =>
+      isJapanese ? '復元に失敗しました: $error' : 'Restore failed: $error';
+  String get loadSampleDataMessage => isJapanese
+      ? '現在の車両・給油記録を、レンジローバー・296・LMのサンプルデータに置き換えます。'
+      : 'Replace current vehicles and fuel records with Range Rover, 296, and LM sample data.';
+  String get loadAction => isJapanese ? '読み込む' : 'Load';
+  String get sampleDataLoaded =>
+      isJapanese ? 'サンプルデータを読み込みました' : 'Sample data loaded';
+  String get resetAllDataMessage => isJapanese
+      ? '車両、給油記録、Pro状態を初期化します。画像ファイル自体は端末内に残ります。'
+      : 'Vehicles, fuel records, and Pro status will be reset. Image files remain on device.';
+  String get resetAction => isJapanese ? '初期化する' : 'Reset';
+  String get resetDone => isJapanese ? '初期化しました' : 'Reset complete';
+  String get csvSaved => isJapanese ? 'CSVを保存しました' : 'CSV saved';
+  String get pdfSaved => isJapanese ? 'PDFを保存しました' : 'PDF saved';
+  String get pdfSaveFailed =>
+      isJapanese ? 'PDFの保存に失敗しました' : 'Could not save PDF';
+  String get pdfPathUnavailable =>
+      isJapanese ? 'PDFの保存先を取得できませんでした' : 'Could not get a PDF save path';
+  String get documentsPathUnavailable => isJapanese
+      ? 'Documentsディレクトリを取得できませんでした'
+      : 'Could not get the Documents directory';
+  String get expenseGuideMessage => isJapanese
+      ? '給油を記録するときに、個人・経費・按分を選択できます。按分は事業利用割合を指定して、CSVに経費対象額を出力します。'
+      : 'When adding fuel, choose personal, business, or split. Split uses a business-use percentage and outputs the deductible amount in CSV.';
+  String get iCloudGuideMessage => isJapanese
+      ? '純正のiCloud設定に給油帳を表示するには、Apple DeveloperのBundle IDとXcode署名でiCloud Capabilityを有効にする必要があります。'
+      : 'To show Fuel Log in native iCloud settings, enable the iCloud capability for the Bundle ID in Apple Developer and Xcode signing.';
+  List<String> get iCloudGuideFeatures => isJapanese
+      ? const [
+          '自社サーバーには送信しません',
+          'XcodeのSigning & CapabilitiesでiCloudを有効化します',
+          'Apple DeveloperのBundle ID側でもiCloudをONにします',
+          '署名設定が完了したビルドでiPhoneのiCloud設定に表示されます',
+          '端末内データは引き続きローカル保存を基本にします',
+        ]
+      : const [
+          'Data is not sent to a company server',
+          'Enable iCloud in Xcode Signing & Capabilities',
+          'Enable iCloud on the Bundle ID in Apple Developer',
+          'It appears in iPhone iCloud settings after signing is configured',
+          'Local storage remains the default data model',
+        ];
+  String get privacyMessage => isJapanese
+      ? '給油帳はログインを使わず、自社サーバーへデータを送信しません。車両、給油記録、レシート画像、バックアップは端末内に保存されます。'
+      : 'Fuel Log does not use login or send data to a company server. Vehicles, fuel records, receipt images, and backups are stored on device.';
+  List<String> get privacyFeatures => isJapanese
+      ? const [
+          'カメラ/写真は車両画像とレシート添付にのみ使用します',
+          'CSV、PDF、バックアップはユーザー操作で共有します',
+          '購入状態はApp Storeの購入/復元結果で管理します',
+        ]
+      : const [
+          'Camera and photos are used only for vehicle images and receipt attachments',
+          'CSV, PDF, and backups are shared only by user action',
+          'Purchase status is managed by App Store purchase and restore results',
+        ];
+  String get deleteRecord => isJapanese ? 'この記録を削除' : 'Delete this record';
+  String get deleteRecordTitle => isJapanese ? '給油記録を削除' : 'Delete fuel record';
+  String get deleteRecordMessage => isJapanese
+      ? 'この操作は取り消せません。レシート写真の参照もこの記録から外れます。'
+      : 'This cannot be undone. The receipt photo reference will be removed from this record.';
+  String get businessUsePercent => isJapanese ? '事業利用割合' : 'Business use';
+  String get deductibleHint => isJapanese
+      ? '金額を入力すると経費対象額を表示します'
+      : 'Enter an amount to show the deductible amount';
+  String deductibleValue(int amount) => isJapanese
+      ? '経費対象額 ${_formatYen(amount)}'
+      : 'Deductible ${_formatYen(amount)}';
+  String get annualSummary => isJapanese ? '年間サマリー' : 'Annual summary';
+  String get vehicleCount => isJapanese ? '車両数' : 'Vehicles';
+  String get annualFuelReport => isJapanese ? '年間給油レポート' : 'Annual Fuel Report';
+  String get generated => isJapanese ? '作成日時' : 'Generated';
+  String get noDataAvailable => isJapanese ? 'データがありません' : 'No data available';
+  String inputRequired(String label) =>
+      isJapanese ? '$labelを入力してください' : 'Enter $label';
+  String get invalidNumber =>
+      isJapanese ? '正しい数値を入力してください' : 'Enter a valid number';
+}
+
+_AppStrings get _strings => _AppStrings(_activeLocale.languageCode == 'ja');
+
+enum AppThemePreference {
+  system,
+  dark,
+  light;
+
+  String get label {
+    return switch (this) {
+      AppThemePreference.system => _strings.systemSetting,
+      AppThemePreference.dark => _strings.dark,
+      AppThemePreference.light => _strings.light,
+    };
+  }
+
+  String get subtitle {
+    return switch (this) {
+      AppThemePreference.system => _strings.themeSystemSubtitle,
+      AppThemePreference.dark => _strings.themeDarkSubtitle,
+      AppThemePreference.light => _strings.themeLightSubtitle,
+    };
+  }
+
+  ThemeMode get themeMode {
+    return switch (this) {
+      AppThemePreference.system => ThemeMode.system,
+      AppThemePreference.dark => ThemeMode.dark,
+      AppThemePreference.light => ThemeMode.light,
+    };
+  }
+
+  Brightness effectiveBrightness(Brightness platformBrightness) {
+    return switch (this) {
+      AppThemePreference.system => platformBrightness,
+      AppThemePreference.dark => Brightness.dark,
+      AppThemePreference.light => Brightness.light,
+    };
+  }
+
+  static AppThemePreference fromStoredValue(String? value) {
+    return AppThemePreference.values.firstWhere(
+      (preference) => preference.name == value,
+      orElse: () => AppThemePreference.dark,
+    );
+  }
+}
+
+enum ExpenseCategory {
+  personal,
+  business,
+  split;
+
+  String get label {
+    return switch (this) {
+      ExpenseCategory.personal => _strings.personal,
+      ExpenseCategory.business => _strings.business,
+      ExpenseCategory.split => _strings.split,
+    };
+  }
+
+  String get csvValue {
+    return switch (this) {
+      ExpenseCategory.personal => 'personal',
+      ExpenseCategory.business => 'business',
+      ExpenseCategory.split => 'split',
+    };
+  }
+
+  static ExpenseCategory fromJson(Object? value) {
+    return ExpenseCategory.values.firstWhere(
+      (category) => category.name == value || category.csvValue == value,
+      orElse: () => ExpenseCategory.personal,
+    );
+  }
+}
+
+String _intlLocaleName([Locale? locale]) {
+  final value = locale ?? _activeLocale;
+  final country = value.countryCode;
+  if (country == null || country.isEmpty) {
+    return value.languageCode;
+  }
+  return '${value.languageCode}_$country';
+}
+
+String _formatDecimal(
+  num value, {
+  int fractionDigits = 1,
+  bool useGrouping = true,
+}) {
+  final formatter = NumberFormat.decimalPattern(_intlLocaleName())
+    ..minimumFractionDigits = fractionDigits
+    ..maximumFractionDigits = fractionDigits;
+  if (!useGrouping) {
+    formatter.turnOffGrouping();
+  }
+  return formatter.format(value);
+}
+
+String _formatInputNumber(num value, {int fractionDigits = 1}) {
+  return value.toStringAsFixed(fractionDigits);
+}
+
+double? _parseUserNumber(String text) {
+  final normalized = text.trim().replaceAll(',', '').replaceAll(' ', '');
+  return double.tryParse(normalized);
+}
+
+String _formatYen(int amount) {
+  return NumberFormat.currency(
+    locale: _intlLocaleName(),
+    symbol: '¥',
+    decimalDigits: 0,
+  ).format(amount);
+}
+
+String _formatDateShort(DateTime date) {
+  return DateFormat.Md(_intlLocaleName()).format(date);
+}
+
+String _formatDateFull(DateTime date) {
+  return DateFormat.yMd(_intlLocaleName()).format(date);
+}
+
+String _formatMonthLabel(int month) {
+  if (_strings.isJapanese) {
+    return '$month月';
+  }
+  return DateFormat.MMM(_intlLocaleName()).format(DateTime(2000, month));
+}
+
+double _displayDistance(num kilometers) {
+  return _activeMeasurementSystem == _MeasurementSystem.us
+      ? kilometers * 0.6213711922
+      : kilometers.toDouble();
+}
+
+double _displayVolume(double liters) {
+  return _activeMeasurementSystem == _MeasurementSystem.us
+      ? liters * 0.2641720524
+      : liters;
+}
+
+double _displayEfficiency(double kilometersPerLiter) {
+  return _activeMeasurementSystem == _MeasurementSystem.us
+      ? kilometersPerLiter * 2.352145833
+      : kilometersPerLiter;
+}
+
+int _inputDistanceToKm(String text) {
+  final value = _parseUserNumber(text) ?? 0;
+  return _activeMeasurementSystem == _MeasurementSystem.us
+      ? (value / 0.6213711922).round()
+      : value.round();
+}
+
+double _inputVolumeToLiters(String text) {
+  final value = _parseUserNumber(text) ?? 0;
+  return _activeMeasurementSystem == _MeasurementSystem.us
+      ? value / 0.2641720524
+      : value;
+}
+
+String get _distanceUnit =>
+    _activeMeasurementSystem == _MeasurementSystem.us ? 'mi' : 'km';
+
+String get _volumeUnit =>
+    _activeMeasurementSystem == _MeasurementSystem.us ? 'gal' : 'L';
+
+String get _efficiencyUnit =>
+    _activeMeasurementSystem == _MeasurementSystem.us ? 'mpg' : 'km/L';
+
+String _formatDistance(num kilometers, {int fractionDigits = 0}) {
+  return '${_formatDecimal(_displayDistance(kilometers), fractionDigits: fractionDigits)} $_distanceUnit';
+}
+
+String _formatVolume(double liters, {int fractionDigits = 1}) {
+  return '${_formatDecimal(_displayVolume(liters), fractionDigits: fractionDigits)} $_volumeUnit';
+}
+
+String _formatEfficiency(double kilometersPerLiter, {int fractionDigits = 1}) {
+  return '${_formatDecimal(_displayEfficiency(kilometersPerLiter), fractionDigits: fractionDigits)} $_efficiencyUnit';
+}
+
+String _formatEfficiencyValue(double kilometersPerLiter) {
+  return _formatDecimal(
+    _displayEfficiency(kilometersPerLiter),
+    fractionDigits: 1,
+  );
+}
+
+Future<String?> _pickCropAndSaveImage({
+  required BuildContext context,
+  required String directoryName,
+  required String prefix,
+}) async {
+  final source = await showModalBottomSheet<ImageSource>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: _luxuryBlack,
+    builder: (context) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          _screenPadding,
+          _space4,
+          _screenPadding,
+          _space20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _strings.selectPhoto,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: _space12),
+            _PickerOption(
+              label: _strings.takePhoto,
+              selected: false,
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            _PickerOption(
+              label: _strings.choosePhoto,
+              selected: false,
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (source == null) {
+    return null;
+  }
+
+  final picked = await ImagePicker().pickImage(
+    source: source,
+    imageQuality: 90,
+    maxWidth: 2400,
+  );
+  if (picked == null) {
+    return null;
+  }
+
+  final cropped = await ImageCropper().cropImage(
+    sourcePath: picked.path,
+    aspectRatio: const CropAspectRatio(ratioX: 3, ratioY: 2),
+    compressQuality: 90,
+    uiSettings: [
+      AndroidUiSettings(
+        toolbarTitle: _strings.adjustPhoto,
+        lockAspectRatio: true,
+      ),
+      IOSUiSettings(
+        title: _strings.adjustPhoto,
+        doneButtonTitle: _strings.done,
+        cancelButtonTitle: _strings.cancel,
+        aspectRatioLockEnabled: true,
+        resetAspectRatioEnabled: false,
+        aspectRatioPickerButtonHidden: true,
+      ),
+    ],
+  );
+  if (cropped == null) {
+    return null;
+  }
+
+  final documents = await _appDocumentsDirectory();
+  final imageDir = Directory(p.join(documents.path, directoryName));
+  await imageDir.create(recursive: true);
+  final fileName = '${prefix}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+  final savedPath = p.join(imageDir.path, fileName);
+  await File(cropped.path).copy(savedPath);
+  return p.join(directoryName, fileName);
+}
+
+Future<Directory> _appDocumentsDirectory() async {
+  final path = await PdfReportService.documentsDirectoryPath();
+  _documentsDirectoryPath = path;
+  return Directory(path);
+}
+
+String? _resolveStoredFilePath(String? storedPath) {
+  if (storedPath == null || storedPath.isEmpty) {
+    return null;
+  }
+  if (p.isAbsolute(storedPath)) {
+    return storedPath;
+  }
+  final documentsPath = _documentsDirectoryPath;
+  if (documentsPath == null) {
+    return null;
+  }
+  return p.join(documentsPath, storedPath);
+}
+
+bool _storedFileExists(String? storedPath) {
+  final resolved = _resolveStoredFilePath(storedPath);
+  return resolved != null && File(resolved).existsSync();
+}
+
+ImageProvider? _storedImageProvider(String? storedPath) {
+  final resolved = _resolveStoredFilePath(storedPath);
+  if (resolved == null || !File(resolved).existsSync()) {
+    return null;
+  }
+  return FileImage(File(resolved));
+}
+
+String? _relativeStoredFilePath(String? storedPath) {
+  if (storedPath == null || storedPath.isEmpty || !p.isAbsolute(storedPath)) {
+    return storedPath;
+  }
+  final normalized = p.normalize(storedPath);
+  final documentsPath = _documentsDirectoryPath;
+  if (documentsPath != null) {
+    final normalizedDocuments = p.normalize(documentsPath);
+    if (p.isWithin(normalizedDocuments, normalized)) {
+      return p.relative(normalized, from: normalizedDocuments);
+    }
+  }
+  final marker = '${p.separator}Documents${p.separator}';
+  final markerIndex = normalized.indexOf(marker);
+  if (markerIndex >= 0) {
+    return normalized.substring(markerIndex + marker.length);
+  }
+  return storedPath;
+}
+
+class KyuuyuChoApp extends StatefulWidget {
+  const KyuuyuChoApp({super.key});
+
+  @override
+  State<KyuuyuChoApp> createState() => _KyuuyuChoAppState();
+}
+
+class _KyuuyuChoAppState extends State<KyuuyuChoApp>
+    with WidgetsBindingObserver {
+  AppThemePreference _themePreference = AppThemePreference.dark;
+  AppLanguagePreference _languagePreference = AppLanguagePreference.system;
+  AppUnitPreference _unitPreference = AppUnitPreference.system;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadAppPreferences());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    if (_themePreference == AppThemePreference.system) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadAppPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    final theme = AppThemePreference.fromStoredValue(
+      prefs.getString(_themePreferenceKey),
+    );
+    final language = AppLanguagePreference.fromStoredValue(
+      prefs.getString(_languagePreferenceKey),
+    );
+    final units = AppUnitPreference.fromStoredValue(
+      prefs.getString(_unitPreferenceKey),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _themePreference = theme;
+      _languagePreference = language;
+      _unitPreference = units;
+    });
+  }
+
+  Future<void> _setThemePreference(AppThemePreference preference) async {
+    if (_themePreference == preference) {
+      return;
+    }
+    setState(() => _themePreference = preference);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_themePreferenceKey, preference.name);
+  }
+
+  Future<void> _setLanguagePreference(AppLanguagePreference preference) async {
+    if (_languagePreference == preference) {
+      return;
+    }
+    setState(() => _languagePreference = preference);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_languagePreferenceKey, preference.name);
+  }
+
+  Future<void> _setUnitPreference(AppUnitPreference preference) async {
+    if (_unitPreference == preference) {
+      return;
+    }
+    setState(() => _unitPreference = preference);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_unitPreferenceKey, preference.name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final platformBrightness =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final platformLocale = WidgetsBinding.instance.platformDispatcher.locale;
+    final effectiveLocale = _languagePreference.effectiveLocale(platformLocale);
+    _activeLocale = effectiveLocale;
+    _activeMeasurementSystem = _unitPreference._effectiveSystem(
+      effectiveLocale,
+    );
+    _applyAppPalette(_themePreference.effectiveBrightness(platformBrightness));
+    return MaterialApp(
+      title: _strings.appTitle,
+      debugShowCheckedModeBanner: false,
+      locale: _languagePreference.locale,
+      supportedLocales: const [Locale('ja', 'JP'), Locale('en', 'US')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ],
+      theme: _buildAppTheme(_lightPalette),
+      darkTheme: _buildAppTheme(_darkPalette),
+      themeMode: _themePreference.themeMode,
+      builder: (context, child) {
+        final brightness = Theme.of(context).brightness;
+        _activeLocale = Localizations.localeOf(context);
+        _activeMeasurementSystem = _unitPreference._effectiveSystem(
+          _activeLocale,
+        );
+        _applyAppPalette(brightness);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: brightness == Brightness.light
+              ? SystemUiOverlayStyle.dark
+              : SystemUiOverlayStyle.light,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: FuelHomePage(
+        themePreference: _themePreference,
+        languagePreference: _languagePreference,
+        unitPreference: _unitPreference,
+        onThemePreferenceChanged: _setThemePreference,
+        onLanguagePreferenceChanged: _setLanguagePreference,
+        onUnitPreferenceChanged: _setUnitPreference,
+      ),
+    );
+  }
+}
+
+ThemeData _buildAppTheme(_AppPalette palette) {
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: palette.blue,
+        brightness: palette.brightness,
+      ).copyWith(
+        primary: palette.blue,
+        onPrimary: palette.onAccent,
+        surface: palette.luxuryBlack,
+        onSurface: palette.ink,
+        error: palette.deepRed,
+      );
+
+  return ThemeData(
+    colorScheme: scheme,
+    fontFamily: _bodyFont,
+    fontFamilyFallback: const [
+      'Hiragino Sans',
+      'Hiragino Kaku Gothic ProN',
+      'Hiragino Sans GB',
+      'Helvetica Neue',
+    ],
+    scaffoldBackgroundColor: palette.luxuryBlack,
+    appBarTheme: AppBarTheme(
+      backgroundColor: palette.luxuryBlack,
+      surfaceTintColor: palette.luxuryBlack,
+      foregroundColor: palette.ink,
+      iconTheme: IconThemeData(color: palette.ink),
+      titleTextStyle: TextStyle(
+        color: palette.ink,
+        fontFamily: _bodyFont,
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+      ),
+      systemOverlayStyle: palette.brightness == Brightness.light
+          ? SystemUiOverlayStyle.dark
+          : SystemUiOverlayStyle.light,
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: palette.luxuryBlack,
+      modalBackgroundColor: palette.luxuryBlack,
+      dragHandleColor: palette.line,
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: palette.blue,
+        foregroundColor: palette.onAccent,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: palette.blue),
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: palette.blue,
+      thumbColor: palette.blue,
+      inactiveTrackColor: palette.line,
+    ),
+    useMaterial3: true,
+  );
+}
+
+class FuelRecord {
+  const FuelRecord({
+    this.carId,
+    required this.carName,
+    required this.date,
+    required this.odometerKm,
+    required this.liters,
+    required this.amountYen,
+    required this.isFullTank,
+    this.hasReceipt = false,
+    this.receiptPath,
+    this.memo = '',
+    this.expenseCategory = ExpenseCategory.personal,
+    this.businessUsePercent = 0,
+  });
+
+  final String? carId;
+  final String carName;
+  final DateTime date;
+  final int odometerKm;
+  final double liters;
+  final int amountYen;
+  final bool isFullTank;
+  final bool hasReceipt;
+  final String? receiptPath;
+  final String memo;
+  final ExpenseCategory expenseCategory;
+  final int businessUsePercent;
+
+  int get deductibleAmountYen {
+    return (amountYen * businessUsePercent / 100).round();
+  }
+
+  FuelRecord copyWith({
+    String? carId,
+    String? carName,
+    DateTime? date,
+    int? odometerKm,
+    double? liters,
+    int? amountYen,
+    bool? isFullTank,
+    bool? hasReceipt,
+    String? receiptPath,
+    String? memo,
+    ExpenseCategory? expenseCategory,
+    int? businessUsePercent,
+  }) {
+    return FuelRecord(
+      carId: carId ?? this.carId,
+      carName: carName ?? this.carName,
+      date: date ?? this.date,
+      odometerKm: odometerKm ?? this.odometerKm,
+      liters: liters ?? this.liters,
+      amountYen: amountYen ?? this.amountYen,
+      isFullTank: isFullTank ?? this.isFullTank,
+      hasReceipt: hasReceipt ?? this.hasReceipt,
+      receiptPath: receiptPath ?? this.receiptPath,
+      memo: memo ?? this.memo,
+      expenseCategory: expenseCategory ?? this.expenseCategory,
+      businessUsePercent: businessUsePercent ?? this.businessUsePercent,
+    );
+  }
+
+  double? fuelEfficiencyFrom(FuelRecord? previous) {
+    if (previous == null) {
+      return null;
+    }
+    final distance = odometerKm - previous.odometerKm;
+    if (distance <= 0 || liters <= 0) {
+      return null;
+    }
+    return distance / liters;
+  }
+
+  bool usesFullTankMethodWith(FuelRecord? previous) {
+    return previous != null && isFullTank && previous.isFullTank;
+  }
+
+  Map<String, Object?> toJson() {
+    return {
+      'carId': carId,
+      'carName': carName,
+      'date': date.toIso8601String(),
+      'odometerKm': odometerKm,
+      'liters': liters,
+      'amountYen': amountYen,
+      'isFullTank': isFullTank,
+      'hasReceipt': hasReceipt,
+      'receiptPath': receiptPath,
+      'memo': memo,
+      'expenseCategory': expenseCategory.name,
+      'businessUsePercent': businessUsePercent,
+    };
+  }
+
+  static FuelRecord fromJson(Map<String, Object?> json) {
+    final expenseCategory = ExpenseCategory.fromJson(json['expenseCategory']);
+    final percent =
+        (json['businessUsePercent'] as num?)?.toInt() ??
+        switch (expenseCategory) {
+          ExpenseCategory.personal => 0,
+          ExpenseCategory.business => 100,
+          ExpenseCategory.split => 50,
+        };
+    return FuelRecord(
+      carId: json['carId'] as String?,
+      carName: json['carName'] as String? ?? '',
+      date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
+      odometerKm: (json['odometerKm'] as num?)?.toInt() ?? 0,
+      liters: (json['liters'] as num?)?.toDouble() ?? 0,
+      amountYen: (json['amountYen'] as num?)?.toInt() ?? 0,
+      isFullTank: json['isFullTank'] as bool? ?? true,
+      hasReceipt: json['hasReceipt'] as bool? ?? false,
+      receiptPath: json['receiptPath'] as String?,
+      memo: json['memo'] as String? ?? '',
+      expenseCategory: expenseCategory,
+      businessUsePercent: percent.clamp(0, 100).toInt(),
+    );
+  }
+}
+
+class PdfReportService {
+  static const _channel = MethodChannel('jp.ayato.kyuuyuCho/pdf_report');
+
+  static Future<String> saveAnnualReport(Map<String, Object?> payload) async {
+    final path = await _channel.invokeMethod<String>(
+      'saveAnnualReport',
+      payload,
+    );
+    if (path == null || path.isEmpty) {
+      throw PlatformException(
+        code: 'empty_path',
+        message: _strings.pdfPathUnavailable,
+      );
+    }
+    return path;
+  }
+
+  static Future<void> shareFile(String path) async {
+    await _channel.invokeMethod<void>('shareFile', {'path': path});
+  }
+
+  static Future<String?> pickBackupFile() async {
+    return _channel.invokeMethod<String>('pickBackupFile');
+  }
+
+  static Future<String> documentsDirectoryPath() async {
+    final path = await _channel.invokeMethod<String>('documentsDirectoryPath');
+    if (path == null || path.isEmpty) {
+      throw PlatformException(
+        code: 'empty_documents_path',
+        message: _strings.documentsPathUnavailable,
+      );
+    }
+    return path;
+  }
+}
+
+Future<void> _presentFileActionSheet({
+  required BuildContext context,
+  required String path,
+  required String fallbackMessage,
+}) async {
+  try {
+    await PdfReportService.shareFile(path);
+  } on PlatformException catch (error) {
+    if (!context.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(error.message ?? fallbackMessage)));
+  }
+}
+
+class CarProfile {
+  const CarProfile({
+    required this.id,
+    required this.name,
+    this.model = '',
+    this.photoPath,
+  });
+
+  final String id;
+  final String name;
+  final String model;
+  final String? photoPath;
+
+  String get displayName => model.isEmpty ? name : '$name / $model';
+
+  bool hasSameIdentityAs(CarProfile other) {
+    return name.trim() == other.name.trim() &&
+        model.trim() == other.model.trim();
+  }
+
+  bool matchesRecord(FuelRecord record) {
+    return record.carId == id ||
+        (record.carId == null &&
+            (record.carName == name || record.carName == displayName));
+  }
+
+  CarProfile copyWith({
+    String? id,
+    String? name,
+    String? model,
+    String? photoPath,
+  }) {
+    return CarProfile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      model: model ?? this.model,
+      photoPath: photoPath ?? this.photoPath,
+    );
+  }
+
+  Map<String, Object?> toJson() {
+    return {'id': id, 'name': name, 'model': model, 'photoPath': photoPath};
+  }
+
+  static CarProfile fromJson(Map<String, Object?> json) {
+    return CarProfile(
+      id: json['id'] as String? ?? _createLocalId('car'),
+      name: json['name'] as String? ?? '',
+      model: json['model'] as String? ?? '',
+      photoPath: json['photoPath'] as String?,
+    );
+  }
+}
+
+String _createLocalId(String prefix) {
+  return '${prefix}_${DateTime.now().microsecondsSinceEpoch}';
+}
+
+class _TopVehicleView {
+  const _TopVehicleView({
+    required this.key,
+    required this.name,
+    required this.model,
+    required this.photoPath,
+    required this.records,
+  });
+
+  final String key;
+  final String name;
+  final String model;
+  final String? photoPath;
+  final List<FuelRecord> records;
+}
+
+class _TopVehiclePage {
+  const _TopVehiclePage({
+    required this.vehicle,
+    required this.latest,
+    required this.lifetimeEfficiency,
+    required this.latestOdometerKm,
+    required this.lifetimeLiters,
+    required this.efficiencyTrend,
+  });
+
+  final _TopVehicleView vehicle;
+  final FuelRecord? latest;
+  final double? lifetimeEfficiency;
+  final int? latestOdometerKm;
+  final double lifetimeLiters;
+  final _EfficiencyTrend? efficiencyTrend;
+}
+
+class _EfficiencyTrend {
+  const _EfficiencyTrend({required this.latest, required this.previous});
+
+  final double latest;
+  final double previous;
+
+  double get delta => latest - previous;
+
+  double get ratio {
+    if (previous <= 0) {
+      return 0.5;
+    }
+    return (latest / previous).clamp(0.65, 1.35);
+  }
+
+  double get progress => ((ratio - 0.65) / 0.70).clamp(0.0, 1.0);
+
+  String get label {
+    final prefix = _strings.vsPrevious;
+    if (delta.abs() < 0.05) {
+      return '$prefix ±0.0 $_efficiencyUnit';
+    }
+    final sign = delta > 0 ? '+' : '';
+    return '$prefix $sign${_formatEfficiencyValue(delta)} $_efficiencyUnit';
+  }
+
+  Color get color {
+    if (delta > 0.05) {
+      return _blue;
+    }
+    if (delta < -0.05) {
+      return _deepSlate;
+    }
+    return _muted;
+  }
+}
+
+class _EfficiencyPoint {
+  const _EfficiencyPoint({
+    required this.record,
+    required this.previous,
+    required this.value,
+    required this.isFullTankMethod,
+  });
+
+  final FuelRecord record;
+  final FuelRecord previous;
+  final double value;
+  final bool isFullTankMethod;
+}
+
+List<_EfficiencyPoint> _efficiencyPoints(List<FuelRecord> records) {
+  final sorted = List<FuelRecord>.of(records)
+    ..sort((a, b) {
+      final odometerOrder = a.odometerKm.compareTo(b.odometerKm);
+      if (odometerOrder != 0) {
+        return odometerOrder;
+      }
+      return a.date.compareTo(b.date);
+    });
+  final points = <_EfficiencyPoint>[];
+  for (var index = 1; index < sorted.length; index += 1) {
+    final record = sorted[index];
+    final previous = sorted[index - 1];
+    final value = record.fuelEfficiencyFrom(previous);
+    if (value == null) {
+      continue;
+    }
+    points.add(
+      _EfficiencyPoint(
+        record: record,
+        previous: previous,
+        value: value,
+        isFullTankMethod: record.usesFullTankMethodWith(previous),
+      ),
+    );
+  }
+  return points;
+}
+
+double? _averageEfficiency(List<FuelRecord> records) {
+  final points = _efficiencyPoints(records);
+  if (points.isEmpty) {
+    return null;
+  }
+  return points.fold<double>(0, (sum, point) => sum + point.value) /
+      points.length;
+}
+
+_EfficiencyTrend? _efficiencyTrendFromRecords(List<FuelRecord> records) {
+  final points = _efficiencyPoints(records);
+  if (points.length < 2) {
+    return null;
+  }
+  return _EfficiencyTrend(
+    latest: points.last.value,
+    previous: points[points.length - 2].value,
+  );
+}
+
+const _sampleCars = <CarProfile>[
+  CarProfile(
+    id: 'sample_range_rover',
+    name: 'レンジローバー',
+    model: 'Land Rover Range Rover',
+  ),
+  CarProfile(id: 'sample_lexus_lm', name: 'LM', model: 'Lexus LM'),
+  CarProfile(id: 'sample_ferrari_296', name: '296', model: 'Ferrari 296'),
+];
+
+CarProfile _migrateSampleCar(CarProfile car) {
+  final migratedName = _migrateSampleCarName(car.name);
+  if (migratedName == car.name) {
+    return car;
+  }
+  return _sampleCars.firstWhere((sample) => sample.name == migratedName);
+}
+
+String _migrateSampleCarName(String name) {
+  return switch (name) {
+    'ハイエース' => 'レンジローバー',
+    'ロードスター' => 'LM',
+    'ジムニー' => '296',
+    'マカンGTS' => '296',
+    _ => name,
+  };
+}
+
+List<FuelRecord> _sampleFuelRecords(DateTime today) {
+  DateTime date(int daysAgo) {
+    final value = today.subtract(Duration(days: daysAgo));
+    return DateTime(value.year, value.month, value.day);
+  }
+
+  FuelRecord record({
+    required CarProfile car,
+    required int daysAgo,
+    required int odometerKm,
+    required double liters,
+    required int amountYen,
+    String memo = '',
+  }) {
+    return FuelRecord(
+      carId: car.id,
+      carName: car.displayName,
+      date: date(daysAgo),
+      odometerKm: odometerKm,
+      liters: liters,
+      amountYen: amountYen,
+      isFullTank: true,
+      hasReceipt: false,
+      memo: memo,
+    );
+  }
+
+  final rangeRover = _sampleCars[0];
+  final lm = _sampleCars[1];
+  final ferrari296 = _sampleCars[2];
+
+  return [
+    record(
+      car: rangeRover,
+      daysAgo: 20,
+      odometerKm: 22640,
+      liters: 38.4,
+      amountYen: 6912,
+      memo: 'サンプル',
+    ),
+    record(
+      car: rangeRover,
+      daysAgo: 11,
+      odometerKm: 23000,
+      liters: 32.1,
+      amountYen: 5778,
+    ),
+    record(
+      car: rangeRover,
+      daysAgo: 2,
+      odometerKm: 23360,
+      liters: 32.2,
+      amountYen: 5796,
+    ),
+    record(
+      car: ferrari296,
+      daysAgo: 19,
+      odometerKm: 4180,
+      liters: 47.6,
+      amountYen: 9044,
+    ),
+    record(
+      car: ferrari296,
+      daysAgo: 10,
+      odometerKm: 4454,
+      liters: 48.0,
+      amountYen: 9120,
+    ),
+    record(
+      car: ferrari296,
+      daysAgo: 1,
+      odometerKm: 4740,
+      liters: 50.2,
+      amountYen: 9538,
+    ),
+    record(
+      car: lm,
+      daysAgo: 18,
+      odometerKm: 12880,
+      liters: 48.0,
+      amountYen: 8640,
+    ),
+    record(
+      car: lm,
+      daysAgo: 9,
+      odometerKm: 13190,
+      liters: 44.8,
+      amountYen: 8064,
+    ),
+    record(
+      car: lm,
+      daysAgo: 3,
+      odometerKm: 13501,
+      liters: 45.2,
+      amountYen: 8136,
+    ),
+  ]..sort((a, b) => b.date.compareTo(a.date));
+}
+
+class FuelHomePage extends StatefulWidget {
+  const FuelHomePage({
+    super.key,
+    required this.themePreference,
+    required this.languagePreference,
+    required this.unitPreference,
+    required this.onThemePreferenceChanged,
+    required this.onLanguagePreferenceChanged,
+    required this.onUnitPreferenceChanged,
+  });
+
+  final AppThemePreference themePreference;
+  final AppLanguagePreference languagePreference;
+  final AppUnitPreference unitPreference;
+  final ValueChanged<AppThemePreference> onThemePreferenceChanged;
+  final ValueChanged<AppLanguagePreference> onLanguagePreferenceChanged;
+  final ValueChanged<AppUnitPreference> onUnitPreferenceChanged;
+
+  @override
+  State<FuelHomePage> createState() => _FuelHomePageState();
+}
+
+class _FuelHomePageState extends State<FuelHomePage> {
+  final List<FuelRecord> _records = <FuelRecord>[];
+  final PageController _topPageController = PageController();
+
+  final List<CarProfile> _cars = List<CarProfile>.of(_sampleCars);
+  bool _isLoading = true;
+  bool _setupComplete = true;
+  bool _proUnlocked = false;
+  bool _showRecordHint = false;
+  bool _recordHintShownThisSession = false;
+  String? _selectedCarId;
+  DateTime? _lastRecordHintAt;
+  Timer? _recordHintTimer;
+  int _topAnimationDirection = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStoredData();
+  }
+
+  @override
+  void dispose() {
+    _recordHintTimer?.cancel();
+    _topPageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(child: CircularProgressIndicator(color: _blue)),
+        ),
+      );
+    }
+
+    if (!_setupComplete) {
+      return InitialSetupPage(onComplete: _completeInitialSetup);
+    }
+
+    final today = DateTime.now();
+    final topVehiclePages = _topVehiclePages();
+    final topView = _selectedTopVehicle();
+    final selectedTopIndex = topVehiclePages.indexWhere(
+      (page) => page.vehicle.key == topView.key,
+    );
+    _syncTopPage(selectedTopIndex < 0 ? 0 : selectedTopIndex);
+    final selectedRecords = List<FuelRecord>.of(topView.records)
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final visibleRecords = selectedRecords;
+    final monthlyTotal = visibleRecords
+        .where(
+          (record) =>
+              record.date.month == today.month &&
+              record.date.year == today.year,
+        )
+        .fold<int>(0, (total, record) => total + record.amountYen);
+    final yearlyTotal = visibleRecords
+        .where((record) => record.date.year == today.year)
+        .fold<int>(0, (total, record) => total + record.amountYen);
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _HomeTopBar(
+                  onSummaryTap: _showSummaryPage,
+                  onSettingsTap: _showSettingsPage,
+                ),
+                Expanded(
+                  child: _records.isEmpty
+                      ? const _EmptyHome()
+                      : CustomScrollView(
+                          slivers: [
+                            SliverToBoxAdapter(
+                              child: _VehicleHeader(
+                                pages: topVehiclePages,
+                                controller: _topPageController,
+                                selectedIndex: selectedTopIndex < 0
+                                    ? 0
+                                    : selectedTopIndex,
+                                onPageChanged: _changeTopVehiclePage,
+                                onCarTap: _pickTopCar,
+                                onEfficiencyTap: _showEfficiencyPage,
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(
+                                _screenPadding,
+                                18,
+                                _screenPadding,
+                                0,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: _StatusGrid(
+                                  monthlyTotal: monthlyTotal,
+                                  yearlyTotal: yearlyTotal,
+                                  receiptCount: visibleRecords
+                                      .where((r) => r.hasReceipt)
+                                      .length,
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                _screenPadding,
+                                _sectionGap,
+                                _screenPadding,
+                                _tileGap,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: Text(
+                                  _strings.fuelHistory,
+                                  style: TextStyle(
+                                    color: _ink,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(
+                                _screenPadding,
+                                0,
+                                _screenPadding,
+                                108,
+                              ),
+                              sliver: SliverList.separated(
+                                itemCount: visibleRecords.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(height: _tileGap),
+                                itemBuilder: (context, index) {
+                                  final record = visibleRecords[index];
+                                  final previous =
+                                      index + 1 < visibleRecords.length
+                                      ? visibleRecords[index + 1]
+                                      : null;
+                                  final recordIndex = _records.indexOf(record);
+                                  final efficiency = record.fuelEfficiencyFrom(
+                                    previous,
+                                  );
+                                  final isReferenceEfficiency =
+                                      efficiency != null &&
+                                      !record.usesFullTankMethodWith(previous);
+                                  return _StaggeredSlideFade(
+                                    key: ValueKey(
+                                      'record-${topView.key}-$index',
+                                    ),
+                                    index: index,
+                                    direction: _topAnimationDirection,
+                                    child: _FuelRecordTile(
+                                      record: record,
+                                      efficiency: efficiency,
+                                      isReferenceEfficiency:
+                                          isReferenceEfficiency,
+                                      onTap: () =>
+                                          _showEditRecordSheet(recordIndex),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+          Positioned(
+            right: 20,
+            bottom: 92,
+            child: _RecordHintBubble(
+              visible: _showRecordHint,
+              onTap: _hideRecordHint,
+            ),
+          ),
+          Positioned(
+            right: 22,
+            bottom: 24,
+            child: _RecordActionButton(
+              onTap: () => _showAddRecordSheet(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddRecordSheet(BuildContext context) async {
+    _hideRecordHint();
+    final topView = _selectedTopVehicle();
+    final initialCarId = topView.key;
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _AddRecordSheet(
+        cars: _cars,
+        proUnlocked: _proUnlocked,
+        initialCarId: initialCarId,
+      ),
+    );
+    if (result is! FuelRecord) {
+      return;
+    }
+    setState(() {
+      _records.insert(0, result);
+      _records.sort((a, b) => b.date.compareTo(a.date));
+    });
+    await _saveStoredData();
+  }
+
+  Future<void> _showEditRecordSheet(int index) async {
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _AddRecordSheet(
+        cars: _cars,
+        proUnlocked: _proUnlocked,
+        initialRecord: _records[index],
+        allowDelete: true,
+      ),
+    );
+    if (result == null) {
+      return;
+    }
+    setState(() {
+      if (result is FuelRecord) {
+        _records[index] = result;
+        _records.sort((a, b) => b.date.compareTo(a.date));
+      } else if (result is _DeleteRecordAction) {
+        _records.removeAt(index);
+      }
+    });
+    await _saveStoredData();
+  }
+
+  Future<void> _pickTopCar() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.topVehicle,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              for (final car in _cars)
+                _PickerOption(
+                  label: car.displayName,
+                  selected: car.id == _selectedCarId,
+                  onTap: () => Navigator.pop(context, car.id),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    final keys = _topVehicleKeys();
+    final nextIndex = keys.indexOf(picked);
+    await _animateTopPageTo(nextIndex < 0 ? 0 : nextIndex);
+  }
+
+  Future<void> _animateTopPageTo(int index) async {
+    final keys = _topVehicleKeys();
+    if (index < 0 || index >= keys.length) {
+      return;
+    }
+    final currentIndex = keys.indexOf(_selectedCarId ?? _cars.first.id);
+    final safeCurrentIndex = currentIndex < 0 ? 0 : currentIndex;
+    setState(() {
+      _topAnimationDirection = index >= safeCurrentIndex ? 1 : -1;
+      _selectedCarId = keys[index];
+    });
+    if (_topPageController.hasClients) {
+      await _topPageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 460),
+        curve: Curves.easeInOutCubicEmphasized,
+      );
+    }
+    await _saveStoredData();
+  }
+
+  Future<void> _changeTopVehiclePage(int index) async {
+    final keys = _topVehicleKeys();
+    if (index < 0 || index >= keys.length) {
+      return;
+    }
+    final currentIndex = keys.indexOf(_selectedCarId ?? _cars.first.id);
+    if (keys[index] == _selectedCarId) {
+      return;
+    }
+    setState(() {
+      _topAnimationDirection = index >= currentIndex ? 1 : -1;
+      _selectedCarId = keys[index];
+    });
+    await _saveStoredData();
+  }
+
+  void _syncTopPage(int index) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_topPageController.hasClients) {
+        return;
+      }
+      final currentPage = _topPageController.page?.round();
+      if (currentPage != index) {
+        _topPageController.jumpToPage(index);
+      }
+    });
+  }
+
+  List<String> _topVehicleKeys() {
+    return <String>[..._cars.map((car) => car.id)];
+  }
+
+  Future<void> _showSummaryPage() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => SummaryPage(records: _records, cars: _cars),
+      ),
+    );
+    _scheduleRecordHint(force: true, delay: const Duration(milliseconds: 280));
+  }
+
+  Future<void> _showEfficiencyPage(_TopVehicleView vehicle) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => FuelEfficiencyPage(
+          vehicleName: vehicle.name,
+          vehicleModel: vehicle.model,
+          records: vehicle.records,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSettingsPage() async {
+    final result = await Navigator.of(context).push<_SettingsResult>(
+      MaterialPageRoute(
+        builder: (context) => SettingsPage(
+          cars: List<CarProfile>.of(_cars),
+          records: List<FuelRecord>.of(_records),
+          proUnlocked: _proUnlocked,
+          themePreference: widget.themePreference,
+          languagePreference: widget.languagePreference,
+          unitPreference: widget.unitPreference,
+          onThemePreferenceChanged: widget.onThemePreferenceChanged,
+          onLanguagePreferenceChanged: widget.onLanguagePreferenceChanged,
+          onUnitPreferenceChanged: widget.onUnitPreferenceChanged,
+        ),
+      ),
+    );
+    if (result == null) {
+      return;
+    }
+    if (result.themePreference != widget.themePreference) {
+      widget.onThemePreferenceChanged(result.themePreference);
+    }
+    if (result.languagePreference != widget.languagePreference) {
+      widget.onLanguagePreferenceChanged(result.languagePreference);
+    }
+    if (result.unitPreference != widget.unitPreference) {
+      widget.onUnitPreferenceChanged(result.unitPreference);
+    }
+    setState(() {
+      final carsById = {for (final car in result.cars) car.id: car};
+      for (var index = 0; index < _records.length; index += 1) {
+        final car = carsById[_records[index].carId];
+        if (car != null && _records[index].carName != car.displayName) {
+          _records[index] = _records[index].copyWith(carName: car.displayName);
+        }
+      }
+      _cars
+        ..clear()
+        ..addAll(result.cars);
+      _records
+        ..clear()
+        ..addAll(result.records);
+      if (!_cars.any((car) => car.id == _selectedCarId)) {
+        _selectedCarId = _cars.first.id;
+      }
+      _proUnlocked = result.proUnlocked;
+    });
+    await _saveStoredData();
+    _scheduleRecordHint(force: true, delay: const Duration(milliseconds: 280));
+  }
+
+  Future<void> _loadStoredData() async {
+    await _appDocumentsDirectory();
+    final prefs = await SharedPreferences.getInstance();
+    final recordsJson = prefs.getString(_recordsKey);
+    final carsJson = prefs.getString(_carsKey);
+    _selectedCarId = prefs.getString(_selectedCarKey);
+    var migratedStoredSamples = false;
+    var migratedMediaPaths = false;
+    _proUnlocked = prefs.getBool(_proUnlockedKey) ?? false;
+    _setupComplete =
+        prefs.getBool(_setupCompleteKey) ??
+        (recordsJson != null || carsJson != null);
+
+    if (recordsJson != null) {
+      final decoded = jsonDecode(recordsJson) as List<dynamic>;
+      _records
+        ..clear()
+        ..addAll(
+          decoded
+              .whereType<Map>()
+              .map((item) {
+                var record = FuelRecord.fromJson(
+                  Map<String, Object?>.from(item),
+                );
+                final migratedName = _migrateSampleCarName(record.carName);
+                if (migratedName != record.carName) {
+                  migratedStoredSamples = true;
+                  record = record.copyWith(carName: migratedName);
+                }
+                final relativeReceiptPath = _relativeStoredFilePath(
+                  record.receiptPath,
+                );
+                if (relativeReceiptPath != record.receiptPath) {
+                  migratedMediaPaths = true;
+                  record = record.copyWith(receiptPath: relativeReceiptPath);
+                }
+                return record;
+              })
+              .where((record) => record.carName.isNotEmpty),
+        )
+        ..sort((a, b) => b.date.compareTo(a.date));
+    }
+
+    if (carsJson != null) {
+      final decoded = jsonDecode(carsJson) as List<dynamic>;
+      final cars = decoded
+          .map((item) {
+            if (item is String) {
+              return CarProfile(id: _createLocalId('car'), name: item);
+            }
+            if (item is Map) {
+              return CarProfile.fromJson(Map<String, Object?>.from(item));
+            }
+            return null;
+          })
+          .nonNulls
+          .map((car) {
+            final migrated = _migrateSampleCar(car);
+            if (migrated.name != car.name) {
+              migratedStoredSamples = true;
+            }
+            final relativePhotoPath = _relativeStoredFilePath(
+              migrated.photoPath,
+            );
+            if (relativePhotoPath != migrated.photoPath) {
+              migratedMediaPaths = true;
+              return migrated.copyWith(photoPath: relativePhotoPath);
+            }
+            return migrated;
+          })
+          .where((car) => car.name.isNotEmpty);
+      _cars
+        ..clear()
+        ..addAll(cars);
+      if (_cars.isEmpty) {
+        _cars.add(
+          CarProfile(
+            id: _createLocalId('car'),
+            name: _strings.defaultVehicleName,
+          ),
+        );
+      }
+    }
+    var migratedRecordIds = false;
+    for (var index = 0; index < _records.length; index += 1) {
+      final record = _records[index];
+      if (record.carId != null && _cars.any((car) => car.id == record.carId)) {
+        continue;
+      }
+      final car = _cars.firstWhere(
+        (car) =>
+            car.name == record.carName || car.displayName == record.carName,
+        orElse: () => _cars.first,
+      );
+      _records[index] = record.copyWith(
+        carId: car.id,
+        carName: car.displayName,
+      );
+      migratedRecordIds = true;
+    }
+    if (_selectedCarId != null &&
+        !_cars.any((car) => car.id == _selectedCarId)) {
+      final selectedByLegacyName = _cars.where(
+        (car) => car.name == _selectedCarId,
+      );
+      if (selectedByLegacyName.isNotEmpty) {
+        _selectedCarId = selectedByLegacyName.first.id;
+        migratedStoredSamples = true;
+      }
+    }
+    if (_selectedCarId == null ||
+        !_cars.any((car) => car.id == _selectedCarId)) {
+      _selectedCarId = _records.isNotEmpty
+          ? _records.first.carId ?? _cars.first.id
+          : _cars.first.id;
+      migratedStoredSamples = true;
+    }
+
+    if (!mounted) {
+      return;
+    }
+    setState(() => _isLoading = false);
+    _scheduleRecordHint(delay: const Duration(milliseconds: 700));
+    if (migratedStoredSamples || migratedRecordIds || migratedMediaPaths) {
+      await _saveStoredData();
+    }
+  }
+
+  void _scheduleRecordHint({
+    bool force = false,
+    Duration delay = const Duration(milliseconds: 650),
+  }) {
+    if (!mounted || _isLoading || !_setupComplete) {
+      return;
+    }
+    if (!force && _recordHintShownThisSession) {
+      return;
+    }
+    final now = DateTime.now();
+    if (force &&
+        _lastRecordHintAt != null &&
+        now.difference(_lastRecordHintAt!) < const Duration(seconds: 12)) {
+      return;
+    }
+    _recordHintTimer?.cancel();
+    _recordHintTimer = Timer(delay, () {
+      if (!mounted || _isLoading || !_setupComplete) {
+        return;
+      }
+      setState(() {
+        _showRecordHint = true;
+        _recordHintShownThisSession = true;
+        _lastRecordHintAt = DateTime.now();
+      });
+      _recordHintTimer?.cancel();
+      _recordHintTimer = Timer(
+        const Duration(milliseconds: 3200),
+        _hideRecordHint,
+      );
+    });
+  }
+
+  void _hideRecordHint() {
+    _recordHintTimer?.cancel();
+    if (!mounted || !_showRecordHint) {
+      return;
+    }
+    setState(() => _showRecordHint = false);
+  }
+
+  Future<void> _saveStoredData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _recordsKey,
+      jsonEncode(_records.map((record) => record.toJson()).toList()),
+    );
+    await prefs.setString(
+      _carsKey,
+      jsonEncode(_cars.map((car) => car.toJson()).toList()),
+    );
+    await prefs.setString(_selectedCarKey, _selectedCarId ?? _cars.first.id);
+    await prefs.setBool(_setupCompleteKey, _setupComplete);
+    await prefs.setBool(_proUnlockedKey, _proUnlocked);
+  }
+
+  _TopVehicleView _selectedTopVehicle() {
+    final car = _cars.firstWhere(
+      (car) => car.id == _selectedCarId,
+      orElse: () => _cars.first,
+    );
+    return _TopVehicleView(
+      key: car.id,
+      name: car.name,
+      model: car.model,
+      photoPath: car.photoPath,
+      records: _records.where(car.matchesRecord).toList(),
+    );
+  }
+
+  List<_TopVehiclePage> _topVehiclePages() {
+    return _topVehicleKeys().map((key) {
+      final vehicle = _vehicleViewForKey(key);
+      final records = List<FuelRecord>.of(vehicle.records)
+        ..sort((a, b) => b.date.compareTo(a.date));
+      return _TopVehiclePage(
+        vehicle: vehicle,
+        latest: records.firstOrNull,
+        lifetimeEfficiency: _lifetimeEfficiency(records),
+        latestOdometerKm: _latestOdometerKm(records),
+        lifetimeLiters: records.fold<double>(
+          0,
+          (sum, record) => sum + record.liters,
+        ),
+        efficiencyTrend: _efficiencyTrend(records),
+      );
+    }).toList();
+  }
+
+  _TopVehicleView _vehicleViewForKey(String key) {
+    final car = _cars.firstWhere(
+      (car) => car.id == key,
+      orElse: () => _cars.first,
+    );
+    return _TopVehicleView(
+      key: car.id,
+      name: car.name,
+      model: car.model,
+      photoPath: car.photoPath,
+      records: _records.where(car.matchesRecord).toList(),
+    );
+  }
+
+  double? _lifetimeEfficiency(List<FuelRecord> records) {
+    return _averageEfficiency(records);
+  }
+
+  _EfficiencyTrend? _efficiencyTrend(List<FuelRecord> records) {
+    return _efficiencyTrendFromRecords(records);
+  }
+
+  int? _latestOdometerKm(List<FuelRecord> records) {
+    if (records.isEmpty) {
+      return null;
+    }
+    final sorted = List<FuelRecord>.of(records)
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return sorted.first.odometerKm;
+  }
+
+  Future<void> _completeInitialSetup(List<CarProfile> cars) async {
+    setState(() {
+      _cars
+        ..clear()
+        ..addAll(cars);
+      _selectedCarId = _cars.first.id;
+      _setupComplete = true;
+    });
+    await _saveStoredData();
+    _scheduleRecordHint(force: true, delay: const Duration(milliseconds: 450));
+  }
+}
+
+class _HomeTopBar extends StatelessWidget {
+  const _HomeTopBar({required this.onSummaryTap, required this.onSettingsTap});
+
+  final VoidCallback onSummaryTap;
+  final VoidCallback onSettingsTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(color: _luxuryBlack),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          _screenPadding,
+          _space12,
+          _screenPadding,
+          _space12,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'KYUYUCHO',
+                style: TextStyle(
+                  color: _ink,
+                  fontFamily: _displayFont,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  height: 1,
+                ),
+              ),
+            ),
+            _CircleIconButton(
+              icon: Icons.insert_chart_outlined,
+              onTap: onSummaryTap,
+            ),
+            const SizedBox(width: _tileGap),
+            _CircleIconButton(
+              icon: Icons.settings_outlined,
+              onTap: onSettingsTap,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VehicleHeader extends StatelessWidget {
+  const _VehicleHeader({
+    required this.pages,
+    required this.controller,
+    required this.selectedIndex,
+    required this.onPageChanged,
+    required this.onCarTap,
+    required this.onEfficiencyTap,
+  });
+
+  final List<_TopVehiclePage> pages;
+  final PageController controller;
+  final int selectedIndex;
+  final ValueChanged<int> onPageChanged;
+  final VoidCallback onCarTap;
+  final ValueChanged<_TopVehicleView> onEfficiencyTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPhotos = pages.any(
+      (page) => _storedFileExists(page.vehicle.photoPath),
+    );
+    final panelHeight = hasPhotos ? 574.0 : 276.0;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(0, 0, 0, _headerIndicatorGap),
+      decoration: BoxDecoration(color: _luxuryBlack),
+      child: Column(
+        children: [
+          SizedBox(
+            height: panelHeight,
+            child: PageView.builder(
+              controller: controller,
+              itemCount: pages.length,
+              onPageChanged: onPageChanged,
+              physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+              itemBuilder: (context, index) {
+                final page = pages[index];
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: _screenPadding,
+                  ),
+                  child: _VehicleHeaderPanel(
+                    vehicle: page.vehicle,
+                    latest: page.latest,
+                    lifetimeEfficiency: page.lifetimeEfficiency,
+                    latestOdometerKm: page.latestOdometerKm,
+                    lifetimeLiters: page.lifetimeLiters,
+                    efficiencyTrend: page.efficiencyTrend,
+                    onCarTap: onCarTap,
+                    onEfficiencyTap: () => onEfficiencyTap(page.vehicle),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (pages.length > 1) ...[
+            const SizedBox(height: _headerIndicatorGap),
+            _VehiclePageIndicator(
+              count: pages.length,
+              selectedIndex: selectedIndex,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _VehicleHeaderPanel extends StatelessWidget {
+  const _VehicleHeaderPanel({
+    required this.vehicle,
+    required this.latest,
+    required this.lifetimeEfficiency,
+    required this.latestOdometerKm,
+    required this.lifetimeLiters,
+    required this.efficiencyTrend,
+    required this.onCarTap,
+    required this.onEfficiencyTap,
+  });
+
+  final _TopVehicleView vehicle;
+  final FuelRecord? latest;
+  final double? lifetimeEfficiency;
+  final int? latestOdometerKm;
+  final double lifetimeLiters;
+  final _EfficiencyTrend? efficiencyTrend;
+  final VoidCallback onCarTap;
+  final VoidCallback onEfficiencyTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final vehicleImage = _storedImageProvider(vehicle.photoPath);
+    final efficiencyPoints = _efficiencyPoints(vehicle.records);
+    final hasReferenceEfficiency = efficiencyPoints.any(
+      (point) => !point.isFullTankMethod,
+    );
+    return Column(
+      key: ValueKey(vehicle.key),
+      children: [
+        const SizedBox(height: _vehicleHeaderTopGap),
+        if (vehicleImage != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(_radiusSm),
+            child: AspectRatio(
+              aspectRatio: 3 / 2,
+              child: Image(image: vehicleImage, fit: BoxFit.cover),
+            ),
+          ),
+          const SizedBox(height: 18),
+        ],
+        InkWell(
+          onTap: onCarTap,
+          borderRadius: BorderRadius.circular(_radiusSm),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: _tileGap,
+              vertical: _space8,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  vehicle.name,
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: _space4),
+                Icon(Icons.keyboard_arrow_down, color: _muted, size: 20),
+              ],
+            ),
+          ),
+        ),
+        if (vehicle.model.isNotEmpty) ...[
+          const SizedBox(height: _space4),
+          Text(vehicle.model, style: TextStyle(color: _muted, fontSize: 13)),
+        ],
+        const SizedBox(height: _space4),
+        Text(
+          latest == null
+              ? _strings.noFuelRecordsForCar
+              : '${_strings.latestFuel} ${_formatDateShort(latest!.date)} ・ ${_formatDistance(latest!.odometerKm)}',
+          style: TextStyle(color: _muted, fontSize: 13),
+        ),
+        const SizedBox(height: 18),
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onEfficiencyTap,
+            borderRadius: BorderRadius.circular(_radiusSm),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(
+                _cardPadding,
+                20,
+                _cardPadding,
+                18,
+              ),
+              decoration: BoxDecoration(
+                color: _panel,
+                borderRadius: BorderRadius.circular(_radiusSm),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _HeroMetric(
+                          label: _strings.averageEfficiency,
+                          value: lifetimeEfficiency == null
+                              ? '--'
+                              : _formatEfficiencyValue(lifetimeEfficiency!),
+                          unit: _efficiencyUnit,
+                        ),
+                      ),
+                      Container(width: 1, height: 44, color: _line),
+                      Expanded(
+                        child: _HeroMetric(
+                          label: 'ODO',
+                          value: latestOdometerKm == null
+                              ? '--'
+                              : _formatDecimal(
+                                  _displayDistance(latestOdometerKm!),
+                                  fractionDigits: 0,
+                                ),
+                          unit: _distanceUnit,
+                        ),
+                      ),
+                      Container(width: 1, height: 44, color: _line),
+                      Expanded(
+                        child: _HeroMetric(
+                          label: _strings.totalVolume,
+                          value: lifetimeLiters <= 0
+                              ? '--'
+                              : _formatDecimal(
+                                  _displayVolume(lifetimeLiters),
+                                  fractionDigits: 1,
+                                ),
+                          unit: _volumeUnit,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  _EfficiencyTrendBar(trend: efficiencyTrend),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(Icons.touch_app_outlined, color: _muted, size: 15),
+                      const SizedBox(width: _space4),
+                      Expanded(
+                        child: Text(
+                          efficiencyTrend?.label ??
+                              _strings.showEfficiencyDetail,
+                          style: TextStyle(color: _muted, fontSize: 12),
+                        ),
+                      ),
+                      Text(
+                        hasReferenceEfficiency
+                            ? _strings.includesReference
+                            : _strings.fullTankMethod,
+                        style: TextStyle(
+                          color: _ink,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _VehiclePageIndicator extends StatelessWidget {
+  const _VehiclePageIndicator({
+    required this.count,
+    required this.selectedIndex,
+  });
+
+  final int count;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var index = 0; index < count; index += 1)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeInOutCubic,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            width: index == selectedIndex ? 16 : 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: index == selectedIndex ? _ink : _deepSlate,
+              borderRadius: BorderRadius.circular(_radiusPill),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _EfficiencyTrendBar extends StatelessWidget {
+  const _EfficiencyTrendBar({required this.trend});
+
+  final _EfficiencyTrend? trend;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = trend?.progress ?? 0.5;
+    final color = trend?.color ?? _muted;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_radiusPill),
+      child: LinearProgressIndicator(
+        value: progress,
+        minHeight: 5,
+        backgroundColor: _line,
+        valueColor: AlwaysStoppedAnimation<Color>(color),
+      ),
+    );
+  }
+}
+
+class _HeroMetric extends StatelessWidget {
+  const _HeroMetric({
+    required this.label,
+    required this.value,
+    required this.unit,
+  });
+
+  final String label;
+  final String value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    final valueFontSize = switch (value.length) {
+      >= 7 => 19.0,
+      >= 6 => 21.0,
+      _ => 24.0,
+    };
+
+    return Column(
+      children: [
+        Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+        const SizedBox(height: _space4),
+        SizedBox(
+          height: 30,
+          width: double.infinity,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.center,
+            child: RichText(
+              maxLines: 1,
+              text: TextSpan(
+                style: TextStyle(color: _ink),
+                children: [
+                  TextSpan(
+                    text: value,
+                    style: TextStyle(
+                      fontSize: valueFontSize,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  TextSpan(
+                    text: ' $unit',
+                    style: TextStyle(fontSize: 12, color: _muted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusGrid extends StatelessWidget {
+  const _StatusGrid({
+    required this.monthlyTotal,
+    required this.yearlyTotal,
+    required this.receiptCount,
+  });
+
+  final int monthlyTotal;
+  final int yearlyTotal;
+  final int receiptCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final gridWidth = constraints.maxWidth > 420
+            ? 420.0
+            : constraints.maxWidth;
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: SizedBox(
+            width: gridWidth,
+            child: Row(
+              children: [
+                Expanded(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: _StatusPanel(
+                      icon: Icons.payments_outlined,
+                      label: _strings.thisMonth,
+                      value: _formatYen(monthlyTotal),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: _StatusPanel(
+                      icon: Icons.calendar_today_outlined,
+                      label: _strings.thisYear,
+                      value: _formatYen(yearlyTotal),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: _StatusPanel(
+                      icon: Icons.document_scanner_outlined,
+                      label: _strings.receipts,
+                      value: _strings.receiptCount(receiptCount),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StatusPanel extends StatelessWidget {
+  const _StatusPanel({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.max,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: _blue, size: 22),
+          const Spacer(),
+          Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+          const SizedBox(height: _space4),
+          SizedBox(
+            width: double.infinity,
+            height: 24,
+            child: ClipRect(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                reverseDuration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (currentChild, previousChildren) {
+                  return Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...previousChildren, ?currentChild],
+                  );
+                },
+                transitionBuilder: (child, animation) {
+                  return FadeTransition(opacity: animation, child: child);
+                },
+                child: Align(
+                  key: ValueKey(value),
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FuelRecordTile extends StatelessWidget {
+  const _FuelRecordTile({
+    required this.record,
+    required this.efficiency,
+    required this.isReferenceEfficiency,
+    required this.onTap,
+  });
+
+  final FuelRecord record;
+  final double? efficiency;
+  final bool isReferenceEfficiency;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(_radiusSm),
+          border: Border.all(color: _line),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: _panel,
+                borderRadius: BorderRadius.circular(23),
+              ),
+              child: Icon(Icons.local_gas_station, color: _blue),
+            ),
+            const SizedBox(width: _tileGap),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${_formatDateShort(record.date)} ${record.carName}',
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      _FullTankBadge(isFullTank: record.isFullTank),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                  Text(
+                    '${_formatVolume(record.liters)} ・ ${_formatYen(record.amountYen)} ・ ${efficiency == null ? _strings.waitingCalculation : '${_formatEfficiency(efficiency!)}${isReferenceEfficiency ? ' ${_strings.reference}' : ''}'}',
+                    style: TextStyle(color: _muted, fontSize: 13),
+                  ),
+                  if (record.expenseCategory != ExpenseCategory.personal) ...[
+                    const SizedBox(height: 7),
+                    _ExpenseBadge(record: record),
+                  ],
+                  const SizedBox(height: 7),
+                  Row(
+                    children: [
+                      Icon(
+                        record.hasReceipt
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        size: 15,
+                        color: record.hasReceipt ? _blue : _muted,
+                      ),
+                      const SizedBox(width: _space4),
+                      Text(
+                        record.hasReceipt
+                            ? _strings.receiptSaved
+                            : _strings.noReceipt,
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: _space8),
+            Icon(Icons.chevron_right, color: _muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpenseBadge extends StatelessWidget {
+  const _ExpenseBadge({required this.record});
+
+  final FuelRecord record;
+
+  @override
+  Widget build(BuildContext context) {
+    final text =
+        '${record.expenseCategory.label} ${record.businessUsePercent}% ・ ${_formatYen(record.deductibleAmountYen)}';
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _blue.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(_radiusPill),
+        border: Border.all(color: _blue.withValues(alpha: 0.32)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _space8,
+          vertical: _space4,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.work_outline, color: _blue, size: 14),
+            const SizedBox(width: _space4),
+            Text(
+              text,
+              style: TextStyle(
+                color: _blue,
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ReceiptListPage extends StatelessWidget {
+  const ReceiptListPage({super.key, required this.records});
+
+  final List<FuelRecord> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final receiptRecords = records.where((record) => record.hasReceipt).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          _strings.receipts,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: receiptRecords.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: EdgeInsets.all(_space28),
+                  child: Text(
+                    _strings.noSavedReceipts,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _muted, fontSize: 16),
+                  ),
+                ),
+              )
+            : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(
+                  _screenPadding,
+                  _tileGap,
+                  _screenPadding,
+                  _space28,
+                ),
+                itemCount: receiptRecords.length,
+                separatorBuilder: (_, _) => const SizedBox(height: _tileGap),
+                itemBuilder: (context, index) {
+                  final record = receiptRecords[index];
+                  return _ReceiptTile(record: record);
+                },
+              ),
+      ),
+    );
+  }
+}
+
+class _ReceiptTile extends StatelessWidget {
+  const _ReceiptTile({required this.record});
+
+  final FuelRecord record;
+
+  @override
+  Widget build(BuildContext context) {
+    final receiptPath = record.receiptPath;
+    final receiptImage = _storedImageProvider(receiptPath);
+
+    return InkWell(
+      onTap: () => Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (context) => ReceiptDetailPage(record: record),
+        ),
+      ),
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: Container(
+        padding: const EdgeInsets.all(_tileGap),
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(_radiusSm),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(_radiusSm),
+              child: SizedBox(
+                width: 64,
+                height: 64,
+                child: receiptImage != null
+                    ? Image(image: receiptImage, fit: BoxFit.cover)
+                    : Container(
+                        color: _panelSoft,
+                        child: Icon(Icons.receipt_long_outlined, color: _muted),
+                      ),
+              ),
+            ),
+            const SizedBox(width: _tileGap),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_formatDateFull(record.date)} ${record.carName}',
+                    style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: _space4),
+                  Text(
+                    '${_formatYen(record.amountYen)} ・ ${_formatVolume(record.liters)}',
+                    style: TextStyle(color: _muted, fontSize: 13),
+                  ),
+                  if (record.expenseCategory != ExpenseCategory.personal) ...[
+                    const SizedBox(height: _space4),
+                    Text(
+                      '${record.expenseCategory.label} ${record.businessUsePercent}% ・ ${_formatYen(record.deductibleAmountYen)}',
+                      style: TextStyle(
+                        color: _blue,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: _muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ReceiptDetailPage extends StatelessWidget {
+  const ReceiptDetailPage({super.key, required this.record});
+
+  final FuelRecord record;
+
+  @override
+  Widget build(BuildContext context) {
+    final receiptPath = record.receiptPath;
+    final receiptImage = _storedImageProvider(receiptPath);
+
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          _strings.receipts,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _tileGap,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            AspectRatio(
+              aspectRatio: 3 / 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(_radiusSm),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: _panel),
+                  child: receiptImage != null
+                      ? InteractiveViewer(
+                          minScale: 1,
+                          maxScale: 4,
+                          child: Image(
+                            image: receiptImage,
+                            fit: BoxFit.contain,
+                          ),
+                        )
+                      : Center(
+                          child: Icon(
+                            Icons.receipt_long_outlined,
+                            color: _muted,
+                            size: 42,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(_cardPadding),
+              decoration: BoxDecoration(
+                color: _panel,
+                borderRadius: BorderRadius.circular(_radiusSm),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_formatDateFull(record.date)} ${record.carName}',
+                    style: TextStyle(
+                      color: _ink,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: _tileGap),
+                  _ReceiptDetailRow(
+                    label: _strings.amount,
+                    value: _formatYen(record.amountYen),
+                  ),
+                  _ReceiptDetailRow(
+                    label: _strings.fuelAmount,
+                    value: _formatVolume(record.liters),
+                  ),
+                  _ReceiptDetailRow(
+                    label: _strings.odometer,
+                    value: _formatDistance(record.odometerKm),
+                  ),
+                  _ReceiptDetailRow(
+                    label: _strings.expenseCategory,
+                    value:
+                        '${record.expenseCategory.label} ${record.businessUsePercent}%',
+                  ),
+                  _ReceiptDetailRow(
+                    label: _strings.deductibleAmount,
+                    value: _formatYen(record.deductibleAmountYen),
+                  ),
+                  if (record.memo.isNotEmpty)
+                    _ReceiptDetailRow(label: _strings.note, value: record.memo),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReceiptDetailRow extends StatelessWidget {
+  const _ReceiptDetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: _space8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: _muted,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class FuelEfficiencyPage extends StatelessWidget {
+  const FuelEfficiencyPage({
+    super.key,
+    required this.vehicleName,
+    required this.vehicleModel,
+    required this.records,
+  });
+
+  final String vehicleName;
+  final String vehicleModel;
+  final List<FuelRecord> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = _efficiencyPoints(records);
+    final latest = points.isEmpty ? null : points.last;
+    final average = _averageEfficiency(records);
+    final best = points.fold<_EfficiencyPoint?>(
+      null,
+      (best, point) => best == null || point.value > best.value ? point : best,
+    );
+    final fullTankCount = points
+        .where((point) => point.isFullTankMethod)
+        .length;
+    final referenceCount = points.length - fullTankCount;
+    final recentPoints = points.reversed.toList();
+
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          _strings.fuelEfficiency,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space8,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            Text(
+              vehicleName,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 28,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            if (vehicleModel.isNotEmpty) ...[
+              const SizedBox(height: _space4),
+              Text(vehicleModel, style: TextStyle(color: _muted, fontSize: 14)),
+            ],
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: _EfficiencyStatTile(
+                    label: _strings.average,
+                    value: average == null
+                        ? '--'
+                        : _formatEfficiencyValue(average),
+                    unit: _efficiencyUnit,
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: _EfficiencyStatTile(
+                    label: _strings.previous,
+                    value: latest == null
+                        ? '--'
+                        : _formatEfficiencyValue(latest.value),
+                    unit: _efficiencyUnit,
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: _EfficiencyStatTile(
+                    label: _strings.best,
+                    value: best == null
+                        ? '--'
+                        : _formatEfficiencyValue(best.value),
+                    unit: _efficiencyUnit,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.all(_cardPadding),
+              decoration: BoxDecoration(
+                color: _panel,
+                borderRadius: BorderRadius.circular(_radiusSm),
+                border: Border.all(color: _line),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _strings.trend,
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _strings.fullTankReferenceCount(
+                          fullTankCount,
+                          referenceCount,
+                        ),
+                        style: TextStyle(
+                          color: _muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (points.isEmpty)
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 32),
+                      child: Center(
+                        child: Text(
+                          _strings.efficiencyEmptyHint,
+                          style: TextStyle(color: _muted),
+                        ),
+                      ),
+                    )
+                  else
+                    _EfficiencyTrendChart(points: points),
+                  const SizedBox(height: 12),
+                  Text(
+                    _strings.efficiencyRuleNote,
+                    style: TextStyle(color: _muted, fontSize: 12, height: 1.45),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            Text(
+              _strings.recordsByFill,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: _tileGap),
+            if (recentPoints.isEmpty)
+              Text(
+                _strings.noEfficiencyRecords,
+                style: TextStyle(color: _muted),
+              )
+            else
+              for (final point in recentPoints) ...[
+                _EfficiencyPointTile(point: point),
+                const SizedBox(height: _tileGap),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EfficiencyStatTile extends StatelessWidget {
+  const _EfficiencyStatTile({
+    required this.label,
+    required this.value,
+    required this.unit,
+  });
+
+  final String label;
+  final String value;
+  final String unit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+          const SizedBox(height: _space8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: RichText(
+              maxLines: 1,
+              text: TextSpan(
+                style: TextStyle(color: _ink),
+                children: [
+                  TextSpan(
+                    text: value,
+                    style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900),
+                  ),
+                  TextSpan(
+                    text: ' $unit',
+                    style: TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EfficiencyTrendChart extends StatelessWidget {
+  const _EfficiencyTrendChart({required this.points});
+
+  final List<_EfficiencyPoint> points;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 172,
+      width: double.infinity,
+      child: CustomPaint(painter: _EfficiencyChartPainter(points)),
+    );
+  }
+}
+
+class _EfficiencyChartPainter extends CustomPainter {
+  const _EfficiencyChartPainter(this.points);
+
+  final List<_EfficiencyPoint> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) {
+      return;
+    }
+
+    var minValue = points.first.value;
+    var maxValue = points.first.value;
+    for (final point in points) {
+      if (point.value < minValue) {
+        minValue = point.value;
+      }
+      if (point.value > maxValue) {
+        maxValue = point.value;
+      }
+    }
+    if ((maxValue - minValue).abs() < 0.2) {
+      minValue -= 0.5;
+      maxValue += 0.5;
+    }
+
+    final chart = Rect.fromLTWH(8, 10, size.width - 16, size.height - 30);
+    final gridPaint = Paint()
+      ..color = _line
+      ..strokeWidth = 1;
+    for (var index = 0; index < 4; index += 1) {
+      final y = chart.top + chart.height * index / 3;
+      canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
+    }
+
+    Offset pointOffset(int index) {
+      final x = points.length == 1
+          ? chart.center.dx
+          : chart.left + chart.width * index / (points.length - 1);
+      final normalized =
+          (points[index].value - minValue) / (maxValue - minValue);
+      final y = chart.bottom - chart.height * normalized;
+      return Offset(x, y);
+    }
+
+    if (points.length > 1) {
+      final path = Path()..moveTo(pointOffset(0).dx, pointOffset(0).dy);
+      for (var index = 1; index < points.length; index += 1) {
+        final offset = pointOffset(index);
+        path.lineTo(offset.dx, offset.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = _blue
+          ..strokeWidth = 3
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    for (var index = 0; index < points.length; index += 1) {
+      final offset = pointOffset(index);
+      canvas.drawCircle(
+        offset,
+        points[index].isFullTankMethod ? 5.5 : 4.5,
+        Paint()
+          ..color = points[index].isFullTankMethod ? _blue : _muted
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawCircle(
+        offset,
+        points[index].isFullTankMethod ? 5.5 : 4.5,
+        Paint()
+          ..color = _luxuryBlack
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_EfficiencyChartPainter oldDelegate) {
+    return oldDelegate.points != points;
+  }
+}
+
+class _EfficiencyPointTile extends StatelessWidget {
+  const _EfficiencyPointTile({required this.point});
+
+  final _EfficiencyPoint point;
+
+  @override
+  Widget build(BuildContext context) {
+    final distance = point.record.odometerKm - point.previous.odometerKm;
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        border: Border.all(color: _line),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: (point.isFullTankMethod ? _blue : _muted).withValues(
+                alpha: 0.12,
+              ),
+              borderRadius: BorderRadius.circular(21),
+            ),
+            child: Icon(
+              point.isFullTankMethod
+                  ? Icons.local_gas_station
+                  : Icons.speed_outlined,
+              color: point.isFullTankMethod ? _blue : _muted,
+            ),
+          ),
+          const SizedBox(width: _tileGap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_formatDateShort(point.record.date)}  ${_formatEfficiency(point.value)}',
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: _space4),
+                Text(
+                  '${_formatDistance(distance)} ・ ${_formatVolume(point.record.liters)}',
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            point.isFullTankMethod
+                ? _strings.fullTankMethod
+                : _strings.reference,
+            style: TextStyle(
+              color: point.isFullTankMethod ? _blue : _muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SummaryPage extends StatelessWidget {
+  const SummaryPage({super.key, required this.records, required this.cars});
+
+  final List<FuelRecord> records;
+  final List<CarProfile> cars;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final yearlyRecords = records
+        .where((record) => record.date.year == now.year)
+        .toList();
+    final yearlyTotal = yearlyRecords.fold<int>(
+      0,
+      (total, record) => total + record.amountYen,
+    );
+    final yearlyLiters = yearlyRecords.fold<double>(
+      0,
+      (total, record) => total + record.liters,
+    );
+    final receiptCount = yearlyRecords
+        .where((record) => record.hasReceipt)
+        .length;
+    final monthlyTotals = <int, int>{
+      for (var month = 1; month <= 12; month += 1) month: 0,
+    };
+    for (final record in yearlyRecords) {
+      monthlyTotals[record.date.month] =
+          (monthlyTotals[record.date.month] ?? 0) + record.amountYen;
+    }
+    final maxMonthly = monthlyTotals.values.fold<int>(
+      1,
+      (max, value) => value > max ? value : max,
+    );
+
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          _strings.summary,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _tileGap,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _SummaryMetric(
+                    label: '${now.year}年',
+                    value: _formatYen(yearlyTotal),
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: _SummaryMetric(
+                    label: _strings.fuelAmount,
+                    value: _formatVolume(yearlyLiters),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: _tileGap),
+            _SummaryMetric(
+              label: _strings.receipts,
+              value: _strings.receiptCount(receiptCount),
+            ),
+            const SizedBox(height: _sectionGap),
+            _SettingsSectionTitle(_strings.monthlyFuelCost),
+            Container(
+              padding: const EdgeInsets.all(_cardPadding),
+              decoration: BoxDecoration(
+                color: _panel,
+                borderRadius: BorderRadius.circular(_radiusSm),
+              ),
+              child: Column(
+                children: [
+                  for (final entry in monthlyTotals.entries)
+                    _MonthBar(
+                      month: entry.key,
+                      amount: entry.value,
+                      ratio: entry.value / maxMonthly,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: _sectionGap),
+            _SettingsSectionTitle(_strings.byVehicle),
+            for (final car in cars)
+              _CarSummaryTile(
+                car: car,
+                records: yearlyRecords.where(car.matchesRecord).toList(),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SummaryMetric extends StatelessWidget {
+  const _SummaryMetric({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(_cardPadding),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: _muted)),
+          const SizedBox(height: _space8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricRow extends StatelessWidget {
+  const _MetricRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _tileGap),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: _muted, fontWeight: FontWeight.w700),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              color: _ink,
+              fontWeight: FontWeight.w900,
+              fontFamily: _displayFont,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MonthBar extends StatelessWidget {
+  const _MonthBar({
+    required this.month,
+    required this.amount,
+    required this.ratio,
+  });
+
+  final int month;
+  final int amount;
+  final double ratio;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _tileGap),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 34,
+            child: Text(
+              _formatMonthLabel(month),
+              style: TextStyle(color: _muted),
+            ),
+          ),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_radiusPill),
+              child: LinearProgressIndicator(
+                value: ratio.clamp(0, 1),
+                minHeight: 8,
+                backgroundColor: _line,
+                valueColor: AlwaysStoppedAnimation<Color>(_blue),
+              ),
+            ),
+          ),
+          const SizedBox(width: _tileGap),
+          SizedBox(
+            width: 76,
+            child: Text(
+              _formatYen(amount),
+              textAlign: TextAlign.right,
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CarSummaryTile extends StatelessWidget {
+  const _CarSummaryTile({required this.car, required this.records});
+
+  final CarProfile car;
+  final List<FuelRecord> records;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = records.fold<int>(0, (sum, record) => sum + record.amountYen);
+    final liters = records.fold<double>(
+      0,
+      (sum, record) => sum + record.liters,
+    );
+    return _SettingsTile(
+      icon: Icons.directions_car_outlined,
+      title: car.name,
+      subtitle:
+          '${car.model.isEmpty ? _strings.noModel : car.model} ・ ${_strings.recordTimes(records.length)} ・ ${_formatVolume(liters)} ・ ${_formatYen(total)}',
+      trailing: Icons.chevron_right,
+      onTap: () => _showCarSummary(context, total: total, liters: liters),
+    );
+  }
+
+  void _showCarSummary(
+    BuildContext context, {
+    required int total,
+    required double liters,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                car.name,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space4),
+              Text(
+                car.model.isEmpty ? _strings.noModel : car.model,
+                style: TextStyle(color: _muted, height: 1.4),
+              ),
+              const SizedBox(height: _space16),
+              _MetricRow(
+                label: _strings.recordCount,
+                value: _strings.count(records.length),
+              ),
+              _MetricRow(
+                label: _strings.totalVolume,
+                value: _formatVolume(liters),
+              ),
+              _MetricRow(label: _strings.totalCost, value: _formatYen(total)),
+              const SizedBox(height: _space12),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.close),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DeleteRecordAction {
+  const _DeleteRecordAction();
+}
+
+class _FullTankBadge extends StatelessWidget {
+  const _FullTankBadge({required this.isFullTank});
+
+  final bool isFullTank;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: _space8,
+        vertical: _space4,
+      ),
+      decoration: BoxDecoration(
+        color: (isFullTank ? _blue : _muted).withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(_radiusPill),
+      ),
+      child: Text(
+        isFullTank ? _strings.fullTank : _strings.reference,
+        style: TextStyle(
+          color: isFullTank ? _blue : _muted,
+          fontWeight: FontWeight.w800,
+          fontSize: 11,
+        ),
+      ),
+    );
+  }
+}
+
+class _PressableScale extends StatefulWidget {
+  const _PressableScale({
+    required this.onTap,
+    required this.child,
+    this.haptic = _TapHaptic.selection,
+    this.pressedScale = 0.96,
+  });
+
+  final VoidCallback onTap;
+  final Widget child;
+  final _TapHaptic haptic;
+  final double pressedScale;
+
+  @override
+  State<_PressableScale> createState() => _PressableScaleState();
+}
+
+class _PressableScaleState extends State<_PressableScale> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) {
+      return;
+    }
+    setState(() => _pressed = value);
+  }
+
+  void _handleTap() {
+    _playTapHaptic(widget.haptic);
+    widget.onTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _setPressed(true),
+      onTapCancel: () => _setPressed(false),
+      onTapUp: (_) => _setPressed(false),
+      onTap: _handleTap,
+      child: AnimatedScale(
+        scale: _pressed ? widget.pressedScale : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          opacity: _pressed ? 0.86 : 1,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _CircleIconButton extends StatelessWidget {
+  const _CircleIconButton({required this.icon, required this.onTap});
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PressableScale(
+      onTap: onTap,
+      child: Container(
+        width: 42,
+        height: 42,
+        decoration: BoxDecoration(
+          color: _panelSoft,
+          borderRadius: BorderRadius.circular(21),
+          border: Border.all(color: _blue.withValues(alpha: 0.14)),
+        ),
+        child: Icon(icon, color: _blue, size: 21),
+      ),
+    );
+  }
+}
+
+class _RecordHintBubble extends StatelessWidget {
+  const _RecordHintBubble({required this.visible, required this.onTap});
+
+  final bool visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedSlide(
+        offset: visible ? Offset.zero : const Offset(0, 0.18),
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          child: AnimatedScale(
+            scale: visible ? 1 : 0.96,
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutBack,
+            child: GestureDetector(
+              onTap: onTap,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+                decoration: BoxDecoration(
+                  color: _panelSoft.withValues(alpha: 0.96),
+                  borderRadius: BorderRadius.circular(_radiusPill),
+                  border: Border.all(
+                    color: _blue.withValues(alpha: 0.72),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _shadowColor(0.22),
+                      blurRadius: 18,
+                      offset: const Offset(0, 10),
+                    ),
+                    BoxShadow(
+                      color: _blue.withValues(alpha: 0.14),
+                      blurRadius: 14,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _strings.newRecordHint,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    SizedBox(width: 6),
+                    Icon(Icons.keyboard_arrow_down_rounded, color: _blue),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecordActionButton extends StatelessWidget {
+  const _RecordActionButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: _strings.recordFuel,
+      child: _PressableScale(
+        onTap: onTap,
+        haptic: _TapHaptic.medium,
+        pressedScale: 0.92,
+        child: Container(
+          width: 62,
+          height: 62,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(31),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: _recordButtonGradientColors,
+            ),
+            border: Border.all(color: _recordButtonBorderColor, width: 1.8),
+            boxShadow: [
+              BoxShadow(
+                color: _shadowColor(_isLightMode ? 0.20 : 0.46),
+                blurRadius: 20,
+                offset: const Offset(0, 12),
+              ),
+              BoxShadow(
+                color: _blue.withValues(alpha: 0.34),
+                blurRadius: 22,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Icon(Icons.local_gas_station, color: _onAccent, size: 30),
+        ),
+      ),
+    );
+  }
+}
+
+class _StaggeredSlideFade extends StatefulWidget {
+  const _StaggeredSlideFade({
+    super.key,
+    required this.index,
+    required this.direction,
+    required this.child,
+  });
+
+  final int index;
+  final int direction;
+  final Widget child;
+
+  @override
+  State<_StaggeredSlideFade> createState() => _StaggeredSlideFadeState();
+}
+
+class _StaggeredSlideFadeState extends State<_StaggeredSlideFade>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late Animation<double> _curve;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: 340 + widget.index.clamp(0, 4) * 18),
+    );
+    _curve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeInOutCubicEmphasized,
+    );
+    _controller.forward();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final normalizedDirection = widget.direction >= 0 ? 1.0 : -1.0;
+    return FadeTransition(
+      opacity: _curve,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.996, end: 1).animate(_curve),
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0.014 * normalizedDirection, 0.006),
+            end: Offset.zero,
+          ).animate(_curve),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyHome extends StatelessWidget {
+  const _EmptyHome();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.all(_space28),
+        child: Text(
+          _strings.firstFuelRecordPrompt,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: _muted, fontSize: 16),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsResult {
+  const _SettingsResult({
+    required this.cars,
+    required this.records,
+    required this.proUnlocked,
+    required this.themePreference,
+    required this.languagePreference,
+    required this.unitPreference,
+  });
+
+  final List<CarProfile> cars;
+  final List<FuelRecord> records;
+  final bool proUnlocked;
+  final AppThemePreference themePreference;
+  final AppLanguagePreference languagePreference;
+  final AppUnitPreference unitPreference;
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({
+    super.key,
+    required this.cars,
+    required this.records,
+    required this.proUnlocked,
+    required this.themePreference,
+    required this.languagePreference,
+    required this.unitPreference,
+    required this.onThemePreferenceChanged,
+    required this.onLanguagePreferenceChanged,
+    required this.onUnitPreferenceChanged,
+  });
+
+  final List<CarProfile> cars;
+  final List<FuelRecord> records;
+  final bool proUnlocked;
+  final AppThemePreference themePreference;
+  final AppLanguagePreference languagePreference;
+  final AppUnitPreference unitPreference;
+  final ValueChanged<AppThemePreference> onThemePreferenceChanged;
+  final ValueChanged<AppLanguagePreference> onLanguagePreferenceChanged;
+  final ValueChanged<AppUnitPreference> onUnitPreferenceChanged;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late final List<CarProfile> _cars = List<CarProfile>.of(widget.cars);
+  late final List<FuelRecord> _records = List<FuelRecord>.of(widget.records);
+  late bool _proUnlocked = widget.proUnlocked;
+  late AppThemePreference _themePreference = widget.themePreference;
+  late AppLanguagePreference _languagePreference = widget.languagePreference;
+  late AppUnitPreference _unitPreference = widget.unitPreference;
+  final InAppPurchase _inAppPurchase = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSubscription;
+  ProductDetails? _proProduct;
+  bool _storeAvailable = false;
+  bool _isPurchasePending = false;
+  String? _storeMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _purchaseSubscription = _inAppPurchase.purchaseStream.listen(
+      _handlePurchaseUpdates,
+      onError: (_) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _isPurchasePending = false;
+          _storeMessage = _strings.storeStatusFailed;
+        });
+      },
+    );
+    unawaited(_loadProductDetails());
+  }
+
+  @override
+  void dispose() {
+    _purchaseSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) {
+          return;
+        }
+        _close();
+      },
+      child: Scaffold(
+        backgroundColor: _luxuryBlack,
+        appBar: AppBar(
+          backgroundColor: _luxuryBlack,
+          surfaceTintColor: _luxuryBlack,
+          title: Text(
+            _strings.settings,
+            style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+          ),
+          leading: IconButton(onPressed: _close, icon: Icon(Icons.arrow_back)),
+        ),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+              _screenPadding,
+              _tileGap,
+              _screenPadding,
+              _space28,
+            ),
+            children: [
+              _SettingsSectionTitle(_strings.vehicles),
+              for (final car in _cars)
+                _SettingsTile(
+                  icon: Icons.directions_car_outlined,
+                  title: car.name,
+                  subtitle: _carSettingsSubtitle(car),
+                  trailing: Icons.more_horiz,
+                  onTap: () => _editCar(car),
+                ),
+              _SettingsTile(
+                icon: Icons.add,
+                title: !_proUnlocked && _cars.length >= 3
+                    ? _strings.addFourthVehicle
+                    : _strings.addVehicle,
+                subtitle: !_proUnlocked && _cars.length >= 3
+                    ? _strings.unlockVehicleLimit
+                    : _strings.freeThreeVehicles,
+                trailing: !_proUnlocked && _cars.length >= 3
+                    ? Icons.lock_outline
+                    : Icons.chevron_right,
+                onTap: !_proUnlocked && _cars.length >= 3
+                    ? _showProSheet
+                    : _addCar,
+              ),
+              const SizedBox(height: _sectionGap),
+              _SettingsSectionTitle(_strings.display),
+              _SettingsTile(
+                icon: Icons.brightness_6_outlined,
+                title: _strings.displayMode,
+                subtitle: _themePreference.label,
+                trailing: Icons.chevron_right,
+                onTap: _showThemePreferenceSheet,
+              ),
+              _SettingsTile(
+                icon: Icons.language_outlined,
+                title: _strings.language,
+                subtitle: _languagePreference.label,
+                trailing: Icons.chevron_right,
+                onTap: _showLanguagePreferenceSheet,
+              ),
+              _SettingsTile(
+                icon: Icons.straighten_outlined,
+                title: _strings.units,
+                subtitle: _unitPreference.label,
+                trailing: Icons.chevron_right,
+                onTap: _showUnitPreferenceSheet,
+              ),
+              const SizedBox(height: _sectionGap),
+              const _SettingsSectionTitle('Pro'),
+              _ProPanel(isUnlocked: _proUnlocked, onTap: _showProSheet),
+              const SizedBox(height: _sectionGap),
+              _SettingsSectionTitle(_strings.taxFiling),
+              _SettingsTile(
+                icon: Icons.work_outline,
+                title: _strings.expenseCategory,
+                subtitle: _proUnlocked
+                    ? _strings.expenseCategoryEnabled
+                    : _strings.expenseCategoryLocked,
+                trailing: _proUnlocked
+                    ? Icons.chevron_right
+                    : Icons.lock_outline,
+                locked: !_proUnlocked,
+                onTap: _proUnlocked ? _showExpenseGuide : _showProSheet,
+              ),
+              _SettingsTile(
+                icon: Icons.file_download_outlined,
+                title: _strings.csvExport,
+                subtitle: _proUnlocked
+                    ? _strings.csvExportReady
+                    : _strings.csvExportLocked,
+                trailing: _proUnlocked
+                    ? Icons.file_download_outlined
+                    : Icons.lock_outline,
+                locked: !_proUnlocked,
+                onTap: _proUnlocked ? _exportCsv : _showProSheet,
+              ),
+              _SettingsTile(
+                icon: Icons.picture_as_pdf_outlined,
+                title: _strings.pdfReport,
+                subtitle: _proUnlocked
+                    ? _strings.pdfReportReady
+                    : _strings.pdfReportLocked,
+                trailing: _proUnlocked
+                    ? Icons.chevron_right
+                    : Icons.lock_outline,
+                locked: !_proUnlocked,
+                onTap: _proUnlocked ? _exportPdfReport : _showProSheet,
+              ),
+              _SettingsTile(
+                icon: Icons.receipt_long_outlined,
+                title: _strings.receiptList,
+                subtitle: _proUnlocked
+                    ? _strings.receiptListReady
+                    : _strings.receiptListLocked,
+                trailing: _proUnlocked
+                    ? Icons.chevron_right
+                    : Icons.lock_outline,
+                locked: !_proUnlocked,
+                onTap: _proUnlocked ? _showReceiptListPage : _showProSheet,
+              ),
+              const SizedBox(height: _sectionGap),
+              _SettingsSectionTitle(_strings.data),
+              _SettingsTile(
+                icon: Icons.archive_outlined,
+                title: _strings.exportBackup,
+                subtitle: _strings.exportBackupSubtitle,
+                trailing: Icons.ios_share,
+                onTap: _exportBackup,
+              ),
+              _SettingsTile(
+                icon: Icons.restore_outlined,
+                title: _strings.importBackup,
+                subtitle: _strings.importBackupSubtitle,
+                trailing: Icons.chevron_right,
+                onTap: _confirmImportBackup,
+              ),
+              _SettingsTile(
+                icon: Icons.cloud_outlined,
+                title: _strings.iCloudSetupGuide,
+                subtitle: _strings.iCloudSetupSubtitle,
+                trailing: Icons.info_outline,
+                onTap: _showICloudBackupInfo,
+              ),
+              _SettingsTile(
+                icon: Icons.privacy_tip_outlined,
+                title: _strings.privacy,
+                subtitle: _strings.privacySubtitle,
+                trailing: Icons.chevron_right,
+                onTap: _showPrivacyInfo,
+              ),
+              if (kDebugMode) ...[
+                const SizedBox(height: _sectionGap),
+                _SettingsSectionTitle(_strings.debug),
+                _SettingsTile(
+                  icon: Icons.science_outlined,
+                  title: _strings.loadSampleData,
+                  subtitle: _strings.loadSampleDataSubtitle,
+                  trailing: Icons.refresh,
+                  onTap: _confirmLoadSampleData,
+                ),
+                _SettingsTile(
+                  icon: Icons.delete_sweep_outlined,
+                  title: _strings.resetAllData,
+                  subtitle: _strings.resetAllDataSubtitle,
+                  trailing: Icons.chevron_right,
+                  onTap: _confirmResetAllData,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  _SettingsResult _result() {
+    return _SettingsResult(
+      cars: List<CarProfile>.of(_cars),
+      records: List<FuelRecord>.of(_records),
+      proUnlocked: _proUnlocked,
+      themePreference: _themePreference,
+      languagePreference: _languagePreference,
+      unitPreference: _unitPreference,
+    );
+  }
+
+  void _close() {
+    Navigator.pop(context, _result());
+  }
+
+  Future<void> _persistSettingsState() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _carsKey,
+      jsonEncode(_cars.map((car) => car.toJson()).toList()),
+    );
+    await prefs.setString(
+      _recordsKey,
+      jsonEncode(_records.map((record) => record.toJson()).toList()),
+    );
+    await prefs.setBool(_proUnlockedKey, _proUnlocked);
+  }
+
+  String _carSettingsSubtitle(CarProfile car) {
+    final modelText = car.model.isEmpty ? _strings.noModel : car.model;
+    if (_proUnlocked) {
+      return modelText;
+    }
+    return '$modelText ・ ${_strings.freeSlot(_cars.indexOf(car) + 1)}';
+  }
+
+  Future<void> _showThemePreferenceSheet() async {
+    final picked = await showModalBottomSheet<AppThemePreference>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.displayMode,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              for (final preference in AppThemePreference.values)
+                _PickerOption(
+                  label: preference.label,
+                  subtitle: preference.subtitle,
+                  selected: preference == _themePreference,
+                  onTap: () => Navigator.pop(context, preference),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _themePreference = picked);
+    widget.onThemePreferenceChanged(picked);
+  }
+
+  Future<void> _showLanguagePreferenceSheet() async {
+    final picked = await showModalBottomSheet<AppLanguagePreference>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.selectLanguage,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              for (final preference in AppLanguagePreference.values)
+                _PickerOption(
+                  label: preference.label,
+                  subtitle: preference.subtitle,
+                  selected: preference == _languagePreference,
+                  onTap: () => Navigator.pop(context, preference),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _languagePreference = picked);
+    widget.onLanguagePreferenceChanged(picked);
+  }
+
+  Future<void> _showUnitPreferenceSheet() async {
+    final picked = await showModalBottomSheet<AppUnitPreference>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.selectUnits,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              for (final preference in AppUnitPreference.values)
+                _PickerOption(
+                  label: preference.label,
+                  subtitle: preference.subtitle,
+                  selected: preference == _unitPreference,
+                  onTap: () => Navigator.pop(context, preference),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _unitPreference = picked);
+    widget.onUnitPreferenceChanged(picked);
+  }
+
+  Future<void> _addCar() async {
+    final car = await showModalBottomSheet<CarProfile>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _CarEditorSheet(
+        title: _strings.addVehicle,
+        actionLabel: _strings.add,
+        existingCars: _cars,
+      ),
+    );
+    if (car == null) {
+      return;
+    }
+    setState(() => _cars.add(car));
+    await _persistSettingsState();
+  }
+
+  Future<void> _editCar(CarProfile car) async {
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _CarEditorSheet(
+        title: _strings.editVehicle,
+        actionLabel: _strings.saveAction,
+        initialCar: car,
+        existingCars: _cars,
+        allowDelete: _cars.length > 1,
+        relatedRecordCount: _records.where(car.matchesRecord).length,
+      ),
+    );
+    if (result == null) {
+      return;
+    }
+    setState(() {
+      if (result is CarProfile) {
+        final index = _cars.indexOf(car);
+        if (index >= 0) {
+          _cars[index] = result;
+          for (
+            var recordIndex = 0;
+            recordIndex < _records.length;
+            recordIndex += 1
+          ) {
+            if (_records[recordIndex].carId == result.id) {
+              _records[recordIndex] = _records[recordIndex].copyWith(
+                carName: result.displayName,
+              );
+            }
+          }
+        }
+      } else if (result is _DeleteCarAction) {
+        _records.removeWhere(car.matchesRecord);
+        _cars.remove(car);
+      }
+    });
+    await _persistSettingsState();
+  }
+
+  void _showProSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.proTitle,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(_strings.proPitch, style: TextStyle(color: _muted)),
+              const SizedBox(height: _space16),
+              _ProFeature(text: _strings.proFeatureExpense),
+              _ProFeature(text: _strings.proFeatureExports),
+              _ProFeature(text: _strings.proFeatureReceipts),
+              _ProFeature(text: _strings.proFeatureVehicles),
+              const SizedBox(height: _tileGap),
+              _PurchaseInfoCard(
+                priceLabel: _proProduct?.price ?? _strings.loadingPrice,
+                statusLabel: _proUnlocked
+                    ? _strings.proActiveOnDevice
+                    : _storeMessage ??
+                          (_storeAvailable
+                              ? _strings.appStoreAvailable
+                              : _strings.appStoreConnecting),
+              ),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: _proUnlocked || _isPurchasePending ? null : _buyPro,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(
+                  _proUnlocked
+                      ? _strings.proActive
+                      : _isPurchasePending
+                      ? _strings.processing
+                      : _strings.buyPro,
+                ),
+              ),
+              const SizedBox(height: _tileGap),
+              TextButton(
+                onPressed: _isPurchasePending ? null : _restorePurchases,
+                style: TextButton.styleFrom(
+                  foregroundColor: _blue,
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: Text(
+                  _strings.restorePurchase,
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _loadProductDetails() async {
+    final available = await _inAppPurchase.isAvailable();
+    if (!mounted) {
+      return;
+    }
+    if (!available) {
+      setState(() {
+        _storeAvailable = false;
+        _storeMessage = _strings.appStoreUnavailable;
+      });
+      return;
+    }
+
+    final response = await _inAppPurchase.queryProductDetails({_proProductId});
+    if (!mounted) {
+      return;
+    }
+    if (response.error != null) {
+      setState(() {
+        _storeAvailable = true;
+        _storeMessage = response.error!.message;
+      });
+      return;
+    }
+    if (response.productDetails.isEmpty) {
+      setState(() {
+        _storeAvailable = true;
+        _storeMessage = _strings.proProductUnset;
+      });
+      return;
+    }
+    setState(() {
+      _storeAvailable = true;
+      _proProduct = response.productDetails.first;
+      _storeMessage = null;
+    });
+  }
+
+  Future<void> _buyPro() async {
+    if (_proUnlocked) {
+      return;
+    }
+    if (_proProduct == null) {
+      await _loadProductDetails();
+    }
+    if (!mounted) {
+      return;
+    }
+    final product = _proProduct;
+    if (product == null) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_storeMessage ?? _strings.proProductUnavailable),
+        ),
+      );
+      return;
+    }
+    setState(() => _isPurchasePending = true);
+    try {
+      await _inAppPurchase.buyNonConsumable(
+        purchaseParam: PurchaseParam(productDetails: product),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _isPurchasePending = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_strings.purchaseStartFailed(error))),
+      );
+    }
+  }
+
+  Future<void> _restorePurchases() async {
+    setState(() => _isPurchasePending = true);
+    try {
+      await _inAppPurchase.restorePurchases();
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_strings.restoringPurchases)));
+      unawaited(
+        Future<void>.delayed(const Duration(seconds: 5), () {
+          if (!mounted || !_isPurchasePending || _proUnlocked) {
+            return;
+          }
+          setState(() => _isPurchasePending = false);
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(_strings.noPurchasesFound)));
+        }),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _isPurchasePending = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_strings.restoreFailed(error))));
+    }
+  }
+
+  Future<void> _handlePurchaseUpdates(
+    List<PurchaseDetails> purchaseDetailsList,
+  ) async {
+    for (final purchase in purchaseDetailsList) {
+      if (purchase.productID != _proProductId) {
+        continue;
+      }
+      switch (purchase.status) {
+        case PurchaseStatus.pending:
+          if (mounted) {
+            setState(() => _isPurchasePending = true);
+          }
+          break;
+        case PurchaseStatus.error:
+          if (mounted) {
+            setState(() {
+              _isPurchasePending = false;
+              _storeMessage =
+                  purchase.error?.message ?? _strings.purchaseFailed;
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(_storeMessage ?? _strings.purchaseFailed)),
+            );
+          }
+          break;
+        case PurchaseStatus.purchased:
+        case PurchaseStatus.restored:
+          if (mounted) {
+            setState(() {
+              _proUnlocked = true;
+              _isPurchasePending = false;
+              _storeMessage = null;
+            });
+            await _persistSettingsState();
+            if (!mounted) {
+              break;
+            }
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(_strings.proActivated)));
+          }
+          break;
+        case PurchaseStatus.canceled:
+          if (mounted) {
+            setState(() => _isPurchasePending = false);
+          }
+          break;
+      }
+      if (purchase.pendingCompletePurchase) {
+        await _inAppPurchase.completePurchase(purchase);
+      }
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    try {
+      final documents = await _appDocumentsDirectory();
+      final backupsDir = Directory(p.join(documents.path, 'backups'));
+      await backupsDir.create(recursive: true);
+      final timestamp = DateTime.now();
+      final file = File(
+        p.join(
+          backupsDir.path,
+          'kyuuyu_cho_backup_${timestamp.millisecondsSinceEpoch}.json',
+        ),
+      );
+      final payload = await _backupPayload(exportedAt: timestamp);
+      await file.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(payload),
+        flush: true,
+      );
+      if (!mounted) {
+        return;
+      }
+      await _presentFileActionSheet(
+        context: context,
+        path: file.path,
+        fallbackMessage: _strings.backupExported,
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_strings.backupFailed(error))));
+    }
+  }
+
+  Future<Map<String, Object?>> _backupPayload({
+    required DateTime exportedAt,
+  }) async {
+    final media = <Map<String, Object?>>[];
+    final seenPaths = <String>{};
+
+    Future<void> addMedia(String? storedPath) async {
+      final relativePath = _relativeStoredFilePath(storedPath);
+      if (relativePath == null ||
+          relativePath.isEmpty ||
+          !seenPaths.add(relativePath)) {
+        return;
+      }
+      final resolvedPath = _resolveStoredFilePath(relativePath);
+      if (resolvedPath == null) {
+        return;
+      }
+      final file = File(resolvedPath);
+      if (!await file.exists()) {
+        return;
+      }
+      media.add({
+        'path': relativePath,
+        'data': base64Encode(await file.readAsBytes()),
+      });
+    }
+
+    for (final car in _cars) {
+      await addMedia(car.photoPath);
+    }
+    for (final record in _records) {
+      await addMedia(record.receiptPath);
+    }
+
+    return {
+      'version': _backupVersion,
+      'exportedAt': exportedAt.toIso8601String(),
+      'app': _strings.appTitle,
+      'cars': _cars.map((car) => car.toJson()).toList(),
+      'records': _records.map((record) => record.toJson()).toList(),
+      'media': media,
+    };
+  }
+
+  Future<void> _confirmImportBackup() async {
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.importBackup,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.importBackupMessage,
+                style: TextStyle(color: _muted, height: 1.45),
+              ),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.chooseRestoreFile),
+              ),
+              const SizedBox(height: _space8),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: TextButton.styleFrom(
+                  foregroundColor: _muted,
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: Text(_strings.cancel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true) {
+      return;
+    }
+    await _importBackup();
+  }
+
+  Future<void> _importBackup() async {
+    try {
+      final path = await PdfReportService.pickBackupFile();
+      if (path == null || path.isEmpty) {
+        return;
+      }
+      final decoded = jsonDecode(await File(path).readAsString());
+      if (decoded is! Map) {
+        throw FormatException(_strings.invalidBackupFormat);
+      }
+      final payload = Map<String, Object?>.from(decoded);
+      final version = payload['version'];
+      if (version is! num || version.toInt() > _backupVersion) {
+        throw FormatException(_strings.unsupportedBackupVersion);
+      }
+      final cars = (payload['cars'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((item) => CarProfile.fromJson(Map<String, Object?>.from(item)))
+          .where((car) => car.name.isNotEmpty)
+          .toList();
+      final records =
+          (payload['records'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map(
+                (item) => FuelRecord.fromJson(Map<String, Object?>.from(item)),
+              )
+              .where((record) => record.carName.isNotEmpty)
+              .toList()
+            ..sort((a, b) => b.date.compareTo(a.date));
+      if (cars.isEmpty) {
+        throw FormatException(_strings.backupMissingVehicles);
+      }
+
+      await _restoreBackupMedia(payload['media']);
+      setState(() {
+        _cars
+          ..clear()
+          ..addAll(cars);
+        _records
+          ..clear()
+          ..addAll(records);
+      });
+      await _persistSettingsState();
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_strings.backupRestored)));
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_strings.restoreBackupFailed(error))),
+      );
+    }
+  }
+
+  Future<void> _restoreBackupMedia(Object? mediaValue) async {
+    if (mediaValue is! List) {
+      return;
+    }
+    final documents = await _appDocumentsDirectory();
+    for (final item in mediaValue.whereType<Map>()) {
+      final pathValue = item['path'] as String?;
+      final dataValue = item['data'] as String?;
+      if (pathValue == null ||
+          dataValue == null ||
+          pathValue.isEmpty ||
+          p.isAbsolute(pathValue)) {
+        continue;
+      }
+      final normalizedPath = p.normalize(pathValue);
+      if (normalizedPath.startsWith('..')) {
+        continue;
+      }
+      final bytes = base64Decode(dataValue);
+      final target = File(p.join(documents.path, normalizedPath));
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(bytes, flush: true);
+    }
+  }
+
+  Future<void> _confirmLoadSampleData() async {
+    final confirmed = await _showDangerConfirmSheet(
+      title: _strings.loadSampleData,
+      message: _strings.loadSampleDataMessage,
+      actionLabel: _strings.loadAction,
+      destructive: false,
+    );
+    if (confirmed != true) {
+      return;
+    }
+    setState(() {
+      _cars
+        ..clear()
+        ..addAll(_sampleCars);
+      _records
+        ..clear()
+        ..addAll(_sampleFuelRecords(DateTime.now()));
+      _proUnlocked = true;
+    });
+    await _persistSettingsState();
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(_strings.sampleDataLoaded)));
+  }
+
+  Future<void> _confirmResetAllData() async {
+    final confirmed = await _showDangerConfirmSheet(
+      title: _strings.resetAllData,
+      message: _strings.resetAllDataMessage,
+      actionLabel: _strings.resetAction,
+      destructive: true,
+    );
+    if (confirmed != true) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_carsKey);
+    await prefs.remove(_recordsKey);
+    await prefs.remove(_selectedCarKey);
+    await prefs.remove(_setupCompleteKey);
+    await prefs.remove(_proUnlockedKey);
+    setState(() {
+      _cars
+        ..clear()
+        ..addAll(_sampleCars);
+      _records
+        ..clear()
+        ..addAll(_sampleFuelRecords(DateTime.now()));
+      _proUnlocked = false;
+    });
+    await _persistSettingsState();
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(_strings.resetDone)));
+  }
+
+  Future<bool?> _showDangerConfirmSheet({
+    required String title,
+    required String message,
+    required String actionLabel,
+    required bool destructive,
+  }) {
+    return showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(message, style: TextStyle(color: _muted, height: 1.45)),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: destructive ? _deepRed : _blue,
+                  foregroundColor: destructive ? _ink : _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(actionLabel),
+              ),
+              const SizedBox(height: _space8),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: TextButton.styleFrom(
+                  foregroundColor: _muted,
+                  minimumSize: const Size.fromHeight(44),
+                ),
+                child: Text(_strings.cancel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportCsv() async {
+    final rows = <List<dynamic>>[
+      [
+        'date',
+        'car_id',
+        'car',
+        'car_model',
+        'odometer_km',
+        'liters',
+        'amount_yen',
+        'expense_category',
+        'business_use_percent',
+        'deductible_amount_yen',
+        'full_tank',
+        'receipt',
+        'memo',
+      ],
+      for (final record in _records)
+        [
+          '${record.date.year}-${record.date.month.toString().padLeft(2, '0')}-${record.date.day.toString().padLeft(2, '0')}',
+          _carForRecord(record)?.id ?? record.carId ?? '',
+          _carForRecord(record)?.name ?? record.carName,
+          _carForRecord(record)?.model ?? '',
+          record.odometerKm,
+          record.liters,
+          record.amountYen,
+          record.expenseCategory.csvValue,
+          record.businessUsePercent,
+          record.deductibleAmountYen,
+          record.isFullTank ? 'yes' : 'no',
+          record.hasReceipt ? 'yes' : 'no',
+          record.memo,
+        ],
+    ];
+    final csv = const CsvEncoder(addBom: true).convert(rows);
+    final documents = await _appDocumentsDirectory();
+    final exportsDir = Directory(p.join(documents.path, 'exports'));
+    await exportsDir.create(recursive: true);
+    final file = File(
+      p.join(
+        exportsDir.path,
+        'kyuuyu_cho_${DateTime.now().millisecondsSinceEpoch}.csv',
+      ),
+    );
+    await file.writeAsString(csv, flush: true);
+    if (!mounted) {
+      return;
+    }
+    await _presentFileActionSheet(
+      context: context,
+      path: file.path,
+      fallbackMessage: _strings.csvSaved,
+    );
+  }
+
+  Future<void> _exportPdfReport() async {
+    final year = DateTime.now().year;
+    try {
+      final path = await PdfReportService.saveAnnualReport(
+        _annualReportPayload(year),
+      );
+      if (!mounted) {
+        return;
+      }
+      await _presentFileActionSheet(
+        context: context,
+        path: path,
+        fallbackMessage: _strings.pdfSaved,
+      );
+    } on PlatformException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? _strings.pdfSaveFailed)),
+      );
+    }
+  }
+
+  CarProfile? _carForRecord(FuelRecord record) {
+    final byId = _cars.where((car) => car.id == record.carId);
+    if (byId.isNotEmpty) {
+      return byId.first;
+    }
+    final byName = _cars.where((car) => car.name == record.carName);
+    return byName.isEmpty ? null : byName.first;
+  }
+
+  Map<String, Object?> _annualReportPayload(int year) {
+    final yearlyRecords =
+        _records.where((record) => record.date.year == year).toList()
+          ..sort((a, b) => a.date.compareTo(b.date));
+    final totalAmount = yearlyRecords.fold<int>(
+      0,
+      (sum, record) => sum + record.amountYen,
+    );
+    final totalDeductible = yearlyRecords.fold<int>(
+      0,
+      (sum, record) => sum + record.deductibleAmountYen,
+    );
+    final totalLiters = yearlyRecords.fold<double>(
+      0,
+      (sum, record) => sum + record.liters,
+    );
+    return {
+      'year': year,
+      'generatedAt': DateTime.now().toIso8601String(),
+      'locale': _intlLocaleName(),
+      'labels': {
+        'appName': _strings.appTitle,
+        'annualFuelReport': _strings.annualFuelReport,
+        'generated': _strings.generated,
+        'annualSummary': _strings.annualSummary,
+        'byVehicle': _strings.byVehicle,
+        'fuelHistory': _strings.fuelHistory,
+        'vehicle': _strings.vehicle,
+        'records': _strings.recordCount,
+        'totalCost': _strings.totalCost,
+        'deductibleAmount': _strings.deductibleAmount,
+        'date': _strings.date,
+        'fuelAmount': _strings.fuelAmount,
+        'totalVolume': _strings.totalVolume,
+        'receipts': _strings.receipts,
+        'vehicleCount': _strings.vehicleCount,
+        'noData': _strings.noDataAvailable,
+      },
+      'totals': {
+        'amountYen': totalAmount,
+        'totalCost': _formatYen(totalAmount),
+        'deductibleAmountYen': totalDeductible,
+        'deductibleCost': _formatYen(totalDeductible),
+        'liters': totalLiters,
+        'totalVolume': _formatVolume(totalLiters),
+        'recordCount': yearlyRecords.length,
+        'receiptCount': yearlyRecords
+            .where((record) => record.hasReceipt)
+            .length,
+      },
+      'cars': [
+        for (final car in _cars)
+          {
+            'id': car.id,
+            'name': car.name,
+            'model': car.model,
+            'amountYen': yearlyRecords
+                .where(car.matchesRecord)
+                .fold<int>(0, (sum, record) => sum + record.amountYen),
+            'totalCost': _formatYen(
+              yearlyRecords
+                  .where(car.matchesRecord)
+                  .fold<int>(0, (sum, record) => sum + record.amountYen),
+            ),
+            'recordCount': yearlyRecords.where(car.matchesRecord).length,
+            'deductibleAmountYen': yearlyRecords
+                .where(car.matchesRecord)
+                .fold<int>(
+                  0,
+                  (sum, record) => sum + record.deductibleAmountYen,
+                ),
+            'deductibleCost': _formatYen(
+              yearlyRecords
+                  .where(car.matchesRecord)
+                  .fold<int>(
+                    0,
+                    (sum, record) => sum + record.deductibleAmountYen,
+                  ),
+            ),
+          },
+      ],
+      'records': [
+        for (final record in yearlyRecords)
+          {
+            'date': _formatDateFull(record.date),
+            'carId': _carForRecord(record)?.id ?? record.carId,
+            'carName': _carForRecord(record)?.displayName ?? record.carName,
+            'carModel': _carForRecord(record)?.model ?? '',
+            'odometerKm': record.odometerKm,
+            'liters': record.liters,
+            'volume': _formatVolume(record.liters),
+            'amountYen': record.amountYen,
+            'totalCost': _formatYen(record.amountYen),
+            'expenseCategory': record.expenseCategory.label,
+            'businessUsePercent': record.businessUsePercent,
+            'deductibleAmountYen': record.deductibleAmountYen,
+            'deductibleCost': _formatYen(record.deductibleAmountYen),
+            'hasReceipt': record.hasReceipt,
+            'memo': record.memo,
+          },
+      ],
+    };
+  }
+
+  void _showExpenseGuide() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.expenseCategory,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.expenseGuideMessage,
+                style: TextStyle(color: _muted, height: 1.45),
+              ),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text('OK'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showReceiptListPage() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => ReceiptListPage(records: _records),
+      ),
+    );
+  }
+
+  void _showICloudBackupInfo() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.iCloudSetupGuide,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.iCloudGuideMessage,
+                style: TextStyle(color: _muted, height: 1.45),
+              ),
+              const SizedBox(height: _space16),
+              for (final feature in _strings.iCloudGuideFeatures)
+                _ProFeature(text: feature),
+              const SizedBox(height: _tileGap),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text('OK'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showPrivacyInfo() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.privacy,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.privacyMessage,
+                style: TextStyle(color: _muted, height: 1.45),
+              ),
+              const SizedBox(height: _space16),
+              for (final feature in _strings.privacyFeatures)
+                _ProFeature(text: feature),
+              const SizedBox(height: _tileGap),
+              FilledButton(
+                onPressed: () => Navigator.pop(context),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: _onAccent,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text('OK'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSectionTitle extends StatelessWidget {
+  const _SettingsSectionTitle(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _tileGap),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: _muted,
+          fontSize: 13,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsTile extends StatelessWidget {
+  const _SettingsTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    required this.onTap,
+    this.locked = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final IconData trailing;
+  final VoidCallback onTap;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _tileGap),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: locked ? _panelSoft : _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
+            border: locked ? Border.all(color: _line) : null,
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: locked ? _muted : _blue),
+              const SizedBox(width: _tileGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: locked ? _ink : _ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(trailing, color: locked ? _muted : _muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProPanel extends StatelessWidget {
+  const _ProPanel({required this.isUnlocked, required this.onTap});
+
+  final bool isUnlocked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: _surface,
+          borderRadius: BorderRadius.circular(_radiusSm),
+          border: Border.all(color: _goldAccent.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isUnlocked ? _strings.proActive : _strings.pdfReport,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: _space8),
+            Text(
+              isUnlocked
+                  ? _strings.csvExportReady
+                  : '${_strings.expenseCategory}、${_strings.proFeatureExports}、${_strings.proFeatureReceipts}、${_strings.proFeatureVehicles}',
+              style: TextStyle(color: _muted, height: 1.35),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProFeature extends StatelessWidget {
+  const _ProFeature({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _tileGap),
+      child: Row(
+        children: [
+          Icon(Icons.check_circle, color: _blue, size: 18),
+          const SizedBox(width: _space8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PurchaseInfoCard extends StatelessWidget {
+  const _PurchaseInfoCard({
+    required this.priceLabel,
+    required this.statusLabel,
+  });
+
+  final String priceLabel;
+  final String statusLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(_cardPadding),
+      decoration: BoxDecoration(
+        color: _panelSoft,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _strings.proTitle,
+                  style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+                ),
+              ),
+              Text(
+                priceLabel,
+                style: TextStyle(
+                  color: _blue,
+                  fontWeight: FontWeight.w900,
+                  fontFamily: _displayFont,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: _space4),
+          Text(
+            statusLabel,
+            style: TextStyle(color: _muted, fontSize: 13, height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class InitialSetupPage extends StatefulWidget {
+  const InitialSetupPage({super.key, required this.onComplete});
+
+  final ValueChanged<List<CarProfile>> onComplete;
+
+  @override
+  State<InitialSetupPage> createState() => _InitialSetupPageState();
+}
+
+class _InitialSetupPageState extends State<InitialSetupPage> {
+  CarProfile? _car;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space28,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            Text(
+              'KYUYUCHO',
+              style: TextStyle(
+                color: _ink,
+                fontFamily: _displayFont,
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                height: 1.05,
+              ),
+            ),
+            const SizedBox(height: _tileGap),
+            Text(
+              _strings.setFirstVehicle,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 30,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: _space8),
+            Text(
+              _strings.firstVehicleHint,
+              style: TextStyle(color: _muted, height: 1.4),
+            ),
+            const SizedBox(height: _space24),
+            if (_car == null)
+              _SettingsTile(
+                icon: Icons.directions_car_outlined,
+                title: _strings.addVehicle,
+                subtitle: _strings.freeThreeVehicles,
+                trailing: Icons.chevron_right,
+                onTap: _editCar,
+              )
+            else
+              _SettingsTile(
+                icon: Icons.directions_car_outlined,
+                title: _car!.name,
+                subtitle: _car!.model.isEmpty ? _strings.noModel : _car!.model,
+                trailing: Icons.more_horiz,
+                onTap: _editCar,
+              ),
+            const SizedBox(height: _space24),
+            FilledButton(
+              onPressed: _car == null
+                  ? null
+                  : () => widget.onComplete(<CarProfile>[_car!]),
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue,
+                foregroundColor: _onAccent,
+                disabledBackgroundColor: _line,
+                minimumSize: const Size.fromHeight(54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_radiusSm),
+                ),
+              ),
+              child: Text(_strings.startApp),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editCar() async {
+    final result = await showModalBottomSheet<CarProfile>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _CarEditorSheet(
+        title: _car == null ? _strings.addVehicle : _strings.editVehicle,
+        actionLabel: _car == null ? _strings.add : _strings.saveAction,
+        initialCar: _car,
+        existingCars: _car == null ? const [] : [_car!],
+      ),
+    );
+    if (result == null) {
+      return;
+    }
+    setState(() => _car = result);
+  }
+}
+
+class _CarEditorSheet extends StatefulWidget {
+  const _CarEditorSheet({
+    required this.title,
+    required this.actionLabel,
+    this.existingCars = const [],
+    this.initialCar,
+    this.allowDelete = false,
+    this.relatedRecordCount = 0,
+  });
+
+  final String title;
+  final String actionLabel;
+  final List<CarProfile> existingCars;
+  final CarProfile? initialCar;
+  final bool allowDelete;
+  final int relatedRecordCount;
+
+  @override
+  State<_CarEditorSheet> createState() => _CarEditorSheetState();
+}
+
+class _CarEditorSheetState extends State<_CarEditorSheet> {
+  final _nameController = TextEditingController();
+  final _modelController = TextEditingController();
+  String? _photoPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController.text = widget.initialCar?.name ?? '';
+    _modelController.text = widget.initialCar?.model ?? '';
+    _photoPath = widget.initialCar?.photoPath;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _modelController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          _screenPadding,
+          _space4,
+          _screenPadding,
+          MediaQuery.of(context).viewInsets.bottom + _space24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.title,
+              style: TextStyle(
+                color: _ink,
+                fontSize: 24,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: _space16),
+            _VehiclePhotoField(photoPath: _photoPath, onTap: _pickVehiclePhoto),
+            const SizedBox(height: _space12),
+            TextField(
+              controller: _nameController,
+              autofocus: widget.initialCar == null,
+              decoration: _softInputDecoration(
+                labelText: _strings.vehicleName,
+                icon: Icons.directions_car_outlined,
+              ),
+            ),
+            const SizedBox(height: _tileGap),
+            TextField(
+              controller: _modelController,
+              decoration: _softInputDecoration(
+                labelText: _strings.vehicleModelGrade,
+                icon: Icons.badge_outlined,
+              ),
+            ),
+            const SizedBox(height: _space16),
+            FilledButton(
+              onPressed: _save,
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue,
+                foregroundColor: _onAccent,
+                minimumSize: const Size.fromHeight(54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(_radiusSm),
+                ),
+              ),
+              child: Text(widget.actionLabel),
+            ),
+            if (widget.initialCar != null) ...[
+              const SizedBox(height: _tileGap),
+              OutlinedButton.icon(
+                onPressed: widget.allowDelete ? _confirmDelete : null,
+                icon: Icon(Icons.delete_outline),
+                label: Text(_strings.deleteVehicle),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _deepRed,
+                  disabledForegroundColor: _muted,
+                  side: BorderSide(
+                    color: widget.allowDelete ? _dangerLine : _line,
+                  ),
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+              ),
+              if (!widget.allowDelete)
+                Padding(
+                  padding: EdgeInsets.only(top: _space8),
+                  child: Text(
+                    _strings.atLeastOneVehicle,
+                    style: TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickVehiclePhoto() async {
+    final path = await _pickCropAndSaveImage(
+      context: context,
+      directoryName: 'vehicle_photos',
+      prefix: 'vehicle',
+    );
+    if (path == null) {
+      return;
+    }
+    setState(() => _photoPath = path);
+  }
+
+  void _save() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      return;
+    }
+    final car = CarProfile(
+      id: widget.initialCar?.id ?? _createLocalId('car'),
+      name: name,
+      model: _modelController.text.trim(),
+      photoPath: _photoPath,
+    );
+    final duplicated = widget.existingCars.any(
+      (existing) => existing.id != car.id && existing.hasSameIdentityAs(car),
+    );
+    if (duplicated) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_strings.duplicateVehicle)));
+      return;
+    }
+    Navigator.pop(context, car);
+  }
+
+  Future<void> _confirmDelete() async {
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: _dangerSurface,
+                  borderRadius: BorderRadius.circular(23),
+                ),
+                child: Icon(Icons.delete_outline, color: _deepRed),
+              ),
+              const SizedBox(height: _space16),
+              Text(
+                _strings.deleteVehicleTitle,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.deleteVehicleMessage(widget.relatedRecordCount),
+                style: TextStyle(color: _muted, height: 1.4),
+              ),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _deepRed,
+                  foregroundColor: _dangerForeground,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.deleteAction),
+              ),
+              const SizedBox(height: _tileGap),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _ink,
+                  side: BorderSide(color: _line),
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.cancel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    Navigator.pop(context, const _DeleteCarAction());
+  }
+}
+
+class _DeleteCarAction {
+  const _DeleteCarAction();
+}
+
+class _VehiclePhotoField extends StatelessWidget {
+  const _VehiclePhotoField({required this.photoPath, required this.onTap});
+
+  final String? photoPath;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final photoImage = _storedImageProvider(photoPath);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: Container(
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(_radiusSm),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(_radiusSm),
+          child: AspectRatio(
+            aspectRatio: 3 / 2,
+            child: photoImage != null
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image(image: photoImage, fit: BoxFit.cover),
+                      Positioned(
+                        right: 12,
+                        bottom: 12,
+                        child: _PhotoEditChip(label: _strings.changePhoto),
+                      ),
+                    ],
+                  )
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.add_photo_alternate_outlined, color: _blue),
+                      SizedBox(height: _space8),
+                      Text(
+                        _strings.setVehiclePhoto,
+                        style: TextStyle(
+                          color: _ink,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      SizedBox(height: _space4),
+                      Text(
+                        _strings.optionalPhotoRatio,
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhotoEditChip extends StatelessWidget {
+  const _PhotoEditChip({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _photoChipBackground,
+        borderRadius: BorderRadius.circular(_radiusPill),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _tileGap,
+          vertical: _space8,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: _photoChipForeground,
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddRecordSheet extends StatefulWidget {
+  const _AddRecordSheet({
+    required this.cars,
+    required this.proUnlocked,
+    this.initialCarId,
+    this.initialRecord,
+    this.allowDelete = false,
+  });
+
+  final List<CarProfile> cars;
+  final bool proUnlocked;
+  final String? initialCarId;
+  final FuelRecord? initialRecord;
+  final bool allowDelete;
+
+  @override
+  State<_AddRecordSheet> createState() => _AddRecordSheetState();
+}
+
+class _AddRecordSheetState extends State<_AddRecordSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late String _selectedCarId = _initialSelectedCarId();
+  late DateTime _date = widget.initialRecord?.date ?? DateTime.now();
+  late bool _isFullTank = widget.initialRecord?.isFullTank ?? true;
+  late bool _hasReceipt = widget.initialRecord?.hasReceipt ?? false;
+  late String? _receiptPath = widget.initialRecord?.receiptPath;
+  late ExpenseCategory _expenseCategory = widget.proUnlocked
+      ? widget.initialRecord?.expenseCategory ?? ExpenseCategory.personal
+      : ExpenseCategory.personal;
+  late int _businessUsePercent = widget.proUnlocked
+      ? widget.initialRecord?.businessUsePercent ?? 0
+      : 0;
+
+  CarProfile get _selectedCar {
+    return widget.cars.firstWhere(
+      (car) => car.id == _selectedCarId,
+      orElse: () => widget.cars.first,
+    );
+  }
+
+  String _initialSelectedCarId() {
+    final recordCarId = widget.initialRecord?.carId;
+    if (recordCarId != null &&
+        widget.cars.any((car) => car.id == recordCarId)) {
+      return recordCarId;
+    }
+    final recordCarName = widget.initialRecord?.carName;
+    if (recordCarName != null) {
+      final matches = widget.cars.where((car) => car.name == recordCarName);
+      if (matches.isNotEmpty) {
+        return matches.first.id;
+      }
+    }
+    final initialCarId = widget.initialCarId;
+    if (initialCarId != null &&
+        widget.cars.any((car) => car.id == initialCarId)) {
+      return initialCarId;
+    }
+    return widget.cars.first.id;
+  }
+
+  final _odometerController = TextEditingController();
+  final _litersController = TextEditingController();
+  final _amountController = TextEditingController();
+  final _memoController = TextEditingController();
+
+  int? get _previewAmount {
+    return _parseUserNumber(_amountController.text)?.round();
+  }
+
+  double? get _previewLiters {
+    final parsed = _parseUserNumber(_litersController.text);
+    if (parsed == null) {
+      return null;
+    }
+    return _activeMeasurementSystem == _MeasurementSystem.us
+        ? parsed / 0.2641720524
+        : parsed;
+  }
+
+  int get _effectiveBusinessUsePercent {
+    return switch (_expenseCategory) {
+      ExpenseCategory.personal => 0,
+      ExpenseCategory.business => 100,
+      ExpenseCategory.split => _businessUsePercent.clamp(1, 99).toInt(),
+    };
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final record = widget.initialRecord;
+    if (record != null) {
+      _odometerController.text = _formatInputNumber(
+        _displayDistance(record.odometerKm),
+        fractionDigits: 0,
+      );
+      _litersController.text = _formatInputNumber(
+        _displayVolume(record.liters),
+        fractionDigits: 1,
+      );
+      _amountController.text = record.amountYen.toString();
+      _memoController.text = record.memo;
+    }
+    _litersController.addListener(_refreshPreview);
+    _amountController.addListener(_refreshPreview);
+  }
+
+  @override
+  void dispose() {
+    _litersController.removeListener(_refreshPreview);
+    _amountController.removeListener(_refreshPreview);
+    _odometerController.dispose();
+    _litersController.dispose();
+    _amountController.dispose();
+    _memoController.dispose();
+    super.dispose();
+  }
+
+  void _refreshPreview() {
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final bottomPadding = mediaQuery.viewInsets.bottom > 0
+        ? mediaQuery.viewInsets.bottom + _space24
+        : mediaQuery.padding.bottom + _recordSheetBottomPadding;
+
+    return SafeArea(
+      bottom: false,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          _screenPadding,
+          _recordSheetTopPadding,
+          _screenPadding,
+          bottomPadding,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close),
+                    style: IconButton.styleFrom(
+                      foregroundColor: _muted,
+                      minimumSize: const Size(40, 40),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.initialRecord == null
+                              ? _strings.recordFuel
+                              : _strings.editFuelRecord,
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        SizedBox(height: _space4),
+                        Text(
+                          _strings.quickInputHint,
+                          style: TextStyle(color: _muted, fontSize: 13),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: _tileGap),
+                  FilledButton(
+                    onPressed: () {
+                      _playTapHaptic(_TapHaptic.medium);
+                      _save();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: _onAccent,
+                      minimumSize: const Size(72, 40),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: _cardPadding,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(_radiusSm),
+                      ),
+                    ),
+                    child: Text(
+                      _strings.save,
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _FuelEntrySummary(
+                carName: _selectedCar.displayName,
+                amount: _previewAmount,
+                liters: _previewLiters,
+                date: _date,
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: _QuickToggleCard(
+                      selected: _isFullTank,
+                      icon: Icons.local_gas_station,
+                      title: _strings.fullTank,
+                      subtitle: _isFullTank
+                          ? _strings.fullTankSubtitle
+                          : _strings.referenceFuelSubtitle,
+                      onTap: () => setState(() => _isFullTank = !_isFullTank),
+                    ),
+                  ),
+                  const SizedBox(width: _tileGap),
+                  Expanded(
+                    child: _QuickToggleCard(
+                      selected: _hasReceipt,
+                      icon: Icons.receipt_long_outlined,
+                      title: _strings.receipts,
+                      subtitle: _hasReceipt
+                          ? _strings.receiptSavedShort
+                          : _strings.attachReceipt,
+                      onTap: _pickReceipt,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _SelectionField(
+                label: _strings.vehicle,
+                value: _selectedCar.displayName,
+                icon: Icons.directions_car_outlined,
+                onTap: _pickCar,
+              ),
+              const SizedBox(height: 12),
+              _SelectionField(
+                label: _strings.date,
+                value: _formatDateFull(_date),
+                icon: Icons.calendar_today_outlined,
+                onTap: _pickDate,
+              ),
+              const SizedBox(height: 12),
+              _NumberField(
+                controller: _odometerController,
+                label: _strings.odometer,
+                suffix: _distanceUnit,
+                integerOnly: true,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _NumberField(
+                      controller: _litersController,
+                      label: _strings.fuelAmount,
+                      suffix: _volumeUnit,
+                    ),
+                  ),
+                  const SizedBox(width: _tileGap),
+                  Expanded(
+                    child: _NumberField(
+                      controller: _amountController,
+                      label: _strings.amount,
+                      prefix: '¥',
+                      integerOnly: true,
+                    ),
+                  ),
+                ],
+              ),
+              if (widget.proUnlocked) ...[
+                const SizedBox(height: 12),
+                _ExpenseSelector(
+                  selected: _expenseCategory,
+                  businessUsePercent: _effectiveBusinessUsePercent,
+                  amount: _previewAmount,
+                  onCategoryChanged: (category) {
+                    setState(() {
+                      _expenseCategory = category;
+                      _businessUsePercent = switch (category) {
+                        ExpenseCategory.personal => 0,
+                        ExpenseCategory.business => 100,
+                        ExpenseCategory.split =>
+                          _businessUsePercent.clamp(1, 99).toInt(),
+                      };
+                    });
+                  },
+                  onPercentChanged: (value) {
+                    setState(() {
+                      _businessUsePercent = value.round().clamp(1, 99).toInt();
+                    });
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _memoController,
+                minLines: 1,
+                maxLines: 3,
+                decoration: _softInputDecoration(
+                  labelText: _strings.note,
+                  icon: Icons.notes_outlined,
+                ),
+              ),
+              if (widget.allowDelete) ...[
+                const SizedBox(height: 18),
+                OutlinedButton.icon(
+                  onPressed: _confirmDelete,
+                  icon: Icon(Icons.delete_outline),
+                  label: Text(_strings.deleteRecord),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _deepRed,
+                    side: BorderSide(color: _dangerLine),
+                    minimumSize: const Size.fromHeight(52),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(_radiusSm),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickCar() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.selectVehicle,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              for (final car in widget.cars)
+                _PickerOption(
+                  label: car.displayName,
+                  selected: car.id == _selectedCarId,
+                  onTap: () => Navigator.pop(context, car.id),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _selectedCarId = picked);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showModalBottomSheet<DateTime>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(
+                  _screenPadding,
+                  _space4,
+                  _screenPadding,
+                  _space20,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _strings.selectDate,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _tileGap),
+                    CalendarDatePicker(
+                      initialDate: _date,
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100),
+                      onDateChanged: (date) => Navigator.pop(context, date),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _date = picked);
+  }
+
+  Future<void> _pickReceipt() async {
+    if (_hasReceipt) {
+      setState(() {
+        _hasReceipt = false;
+        _receiptPath = null;
+      });
+      return;
+    }
+
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _strings.attachReceipt,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space12),
+              _PickerOption(
+                label: _strings.takePhoto,
+                selected: false,
+                onTap: () => Navigator.pop(context, ImageSource.camera),
+              ),
+              _PickerOption(
+                label: _strings.choosePhoto,
+                selected: false,
+                onTap: () => Navigator.pop(context, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null) {
+      return;
+    }
+
+    final picked = await ImagePicker().pickImage(
+      source: source,
+      imageQuality: 85,
+      maxWidth: 1800,
+    );
+    if (picked == null) {
+      return;
+    }
+
+    final documents = await _appDocumentsDirectory();
+    final receiptsDir = Directory(p.join(documents.path, 'receipts'));
+    await receiptsDir.create(recursive: true);
+    final extension = p.extension(picked.path).isEmpty
+        ? '.jpg'
+        : p.extension(picked.path);
+    final fileName =
+        'receipt_${DateTime.now().millisecondsSinceEpoch}$extension';
+    final savedPath = p.join(receiptsDir.path, fileName);
+    await File(picked.path).copy(savedPath);
+
+    setState(() {
+      _hasReceipt = true;
+      _receiptPath = p.join('receipts', fileName);
+    });
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    Navigator.pop(
+      context,
+      FuelRecord(
+        carId: _selectedCar.id,
+        carName: _selectedCar.displayName,
+        date: _date,
+        odometerKm: _inputDistanceToKm(_odometerController.text),
+        liters: _inputVolumeToLiters(_litersController.text),
+        amountYen: _parseUserNumber(_amountController.text)!.round(),
+        isFullTank: _isFullTank,
+        hasReceipt: _hasReceipt,
+        receiptPath: _receiptPath,
+        memo: _memoController.text.trim(),
+        expenseCategory: widget.proUnlocked
+            ? _expenseCategory
+            : ExpenseCategory.personal,
+        businessUsePercent: widget.proUnlocked
+            ? _effectiveBusinessUsePercent
+            : 0,
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete() async {
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _space4,
+            _screenPadding,
+            _space24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: _dangerSurface,
+                  borderRadius: BorderRadius.circular(23),
+                ),
+                child: Icon(Icons.delete_outline, color: _deepRed),
+              ),
+              const SizedBox(height: _space16),
+              Text(
+                _strings.deleteRecordTitle,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: _space8),
+              Text(
+                _strings.deleteRecordMessage,
+                style: TextStyle(color: _muted, height: 1.4),
+              ),
+              const SizedBox(height: _space16),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _deepRed,
+                  foregroundColor: _dangerForeground,
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.deleteAction),
+              ),
+              const SizedBox(height: _tileGap),
+              OutlinedButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _ink,
+                  side: BorderSide(color: _line),
+                  minimumSize: const Size.fromHeight(52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(_radiusSm),
+                  ),
+                ),
+                child: Text(_strings.cancel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    Navigator.pop(context, const _DeleteRecordAction());
+  }
+}
+
+class _FuelEntrySummary extends StatelessWidget {
+  const _FuelEntrySummary({
+    required this.carName,
+    required this.amount,
+    required this.liters,
+    required this.date,
+  });
+
+  final String carName;
+  final int? amount;
+  final double? liters;
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(_cardPadding),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  carName,
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(_formatDateShort(date), style: TextStyle(color: _muted)),
+            ],
+          ),
+          const SizedBox(height: _space16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  amount == null ? _strings.noAmount : _formatYen(amount!),
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              Text(
+                liters == null ? '-- $_volumeUnit' : _formatVolume(liters!),
+                style: TextStyle(
+                  color: _muted,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickToggleCard extends StatelessWidget {
+  const _QuickToggleCard({
+    required this.selected,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final bool selected;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PressableScale(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        constraints: const BoxConstraints(minHeight: 96),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: selected ? _blue.withValues(alpha: 0.16) : _panel,
+          borderRadius: BorderRadius.circular(_radiusSm),
+          border: Border.all(color: selected ? _blue : Colors.transparent),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: selected ? _blue : _muted, size: 22),
+                const Spacer(),
+                Icon(
+                  selected ? Icons.check_circle : Icons.circle_outlined,
+                  color: selected ? _blue : _muted,
+                  size: 19,
+                ),
+              ],
+            ),
+            const SizedBox(height: _space12),
+            Text(
+              title,
+              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: _space4),
+            Text(subtitle, style: TextStyle(color: _muted, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpenseSelector extends StatelessWidget {
+  const _ExpenseSelector({
+    required this.selected,
+    required this.businessUsePercent,
+    required this.amount,
+    required this.onCategoryChanged,
+    required this.onPercentChanged,
+  });
+
+  final ExpenseCategory selected;
+  final int businessUsePercent;
+  final int? amount;
+  final ValueChanged<ExpenseCategory> onCategoryChanged;
+  final ValueChanged<double> onPercentChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final deductibleAmount = amount == null
+        ? null
+        : (amount! * businessUsePercent / 100).round();
+
+    return Container(
+      padding: const EdgeInsets.all(_cardPadding),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.work_outline, color: _blue, size: 20),
+              SizedBox(width: _space8),
+              Text(
+                _strings.expenseCategory,
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: _tileGap),
+          Row(
+            children: [
+              for (final category in ExpenseCategory.values) ...[
+                Expanded(
+                  child: _ExpenseChoiceChip(
+                    label: category.label,
+                    selected: selected == category,
+                    onTap: () => onCategoryChanged(category),
+                  ),
+                ),
+                if (category != ExpenseCategory.values.last)
+                  const SizedBox(width: _space8),
+              ],
+            ],
+          ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: selected == ExpenseCategory.split
+                ? Padding(
+                    key: const ValueKey('split-slider'),
+                    padding: const EdgeInsets.only(top: _tileGap),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _strings.businessUsePercent,
+                                style: TextStyle(
+                                  color: _muted,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '$businessUsePercent%',
+                              style: TextStyle(
+                                color: _ink,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: businessUsePercent.toDouble(),
+                          min: 1,
+                          max: 99,
+                          divisions: 98,
+                          activeColor: _blue,
+                          inactiveColor: _line,
+                          onChanged: onPercentChanged,
+                        ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(key: ValueKey('no-slider')),
+          ),
+          const SizedBox(height: _space8),
+          Text(
+            deductibleAmount == null
+                ? _strings.deductibleHint
+                : _strings.deductibleValue(deductibleAmount),
+            style: TextStyle(
+              color: _muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpenseChoiceChip extends StatelessWidget {
+  const _ExpenseChoiceChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PressableScale(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? _blue : _panelSoft,
+          borderRadius: BorderRadius.circular(_radiusSm),
+          border: Border.all(color: selected ? _blue : _line),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? _onAccent : _muted,
+            fontSize: 13,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SelectionField extends StatelessWidget {
+  const _SelectionField({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _PressableScale(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(_radiusSm),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: _muted, size: 21),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+                  const SizedBox(height: _space4),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      color: _ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.keyboard_arrow_down, color: _muted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PickerOption extends StatelessWidget {
+  const _PickerOption({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: _space8),
+      child: _PressableScale(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: _tileGap),
+          decoration: BoxDecoration(
+            color: selected ? _blue.withValues(alpha: 0.16) : _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: _space4),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (selected) Icon(Icons.check_circle, color: _blue),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NumberField extends StatelessWidget {
+  const _NumberField({
+    required this.controller,
+    required this.label,
+    this.prefix,
+    this.suffix,
+    this.integerOnly = false,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String? prefix;
+  final String? suffix;
+  final bool integerOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: TextInputType.numberWithOptions(decimal: !integerOnly),
+      decoration: _softInputDecoration(
+        labelText: label,
+        prefixText: prefix,
+        suffixText: suffix,
+      ),
+      validator: (value) {
+        final text = value?.trim() ?? '';
+        if (text.isEmpty) {
+          return _strings.inputRequired(label);
+        }
+        final parsed = _parseUserNumber(text);
+        if (parsed == null || parsed <= 0) {
+          return _strings.invalidNumber;
+        }
+        if (integerOnly && parsed % 1 != 0) {
+          return _strings.invalidNumber;
+        }
+        return null;
+      },
+    );
+  }
+}
+
+InputDecoration _softInputDecoration({
+  required String labelText,
+  String? prefixText,
+  String? suffixText,
+  IconData? icon,
+}) {
+  final border = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(_radiusSm),
+    borderSide: BorderSide.none,
+  );
+
+  return InputDecoration(
+    labelText: labelText,
+    prefixText: prefixText,
+    suffixText: suffixText,
+    prefixIcon: icon == null ? null : Icon(icon, color: _muted, size: 21),
+    filled: true,
+    fillColor: _panel,
+    border: border,
+    enabledBorder: border,
+    focusedBorder: border.copyWith(
+      borderSide: BorderSide(color: _blue, width: 1.4),
+    ),
+    errorBorder: border.copyWith(
+      borderSide: BorderSide(color: _deepRed, width: 1.2),
+    ),
+    focusedErrorBorder: border.copyWith(
+      borderSide: BorderSide(color: _deepRed, width: 1.4),
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+  );
+}

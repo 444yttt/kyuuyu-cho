@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "Fuel Log";
+"NSCameraUsageDescription" = "Use the camera to attach fuel receipt photos to records.";
+"NSPhotoLibraryAddUsageDescription" = "Use the photo library to save fuel receipt photos.";
+"NSPhotoLibraryUsageDescription" = "Use the photo library to attach fuel receipt photos to records.";

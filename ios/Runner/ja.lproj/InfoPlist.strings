@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "給油帳";
+"NSCameraUsageDescription" = "給油レシートを撮影して記録に添付するためにカメラを使用します。";
+"NSPhotoLibraryAddUsageDescription" = "給油レシートの写真を保存するために写真ライブラリを使用します。";
+"NSPhotoLibraryUsageDescription" = "給油レシートの写真を記録に添付するために写真ライブラリを使用します。";
