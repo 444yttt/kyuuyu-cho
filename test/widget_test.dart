@@ -46,7 +46,7 @@ void main() {
     expect(find.text('KYUYUCHO'), findsOneWidget);
     expect(find.text('平均燃費'), findsOneWidget);
     expect(find.text('今年'), findsWidgets);
-    expect(find.text('給油履歴'), findsOneWidget);
+    expect(find.text('今年の給油履歴'), findsOneWidget);
 
     await tester.tap(find.text('平均燃費'));
     await tester.pumpAndSettle();

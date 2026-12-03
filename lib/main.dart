@@ -328,6 +328,11 @@ class _AppStrings {
   String get noSavedReceipts =>
       isJapanese ? '保存済みレシートはまだありません' : 'No saved receipts yet';
   String get fuelHistory => isJapanese ? '給油履歴' : 'Fuel history';
+  String get historyThisMonth =>
+      isJapanese ? '今月の給油履歴' : 'This month’s history';
+  String get historyThisYear => isJapanese ? '今年の給油履歴' : 'This year’s history';
+  String noRecordsInPeriod(String period) =>
+      isJapanese ? '$periodの給油記録はありません' : 'No fuel records in $period';
   String get fuelEfficiency => isJapanese ? '燃費' : 'Efficiency';
   String get average => isJapanese ? '平均' : 'Average';
   String get previous => isJapanese ? '前回' : 'Previous';
@@ -1919,159 +1924,172 @@ class _FuelHomePageState extends State<FuelHomePage> {
         ? monthlyRecords
         : yearlyRecords;
     final categorySpend = categorySpendOf(categoryRecords);
+    final historyTitle = _categoryPeriod == SpendPeriod.month
+        ? _strings.historyThisMonth
+        : _strings.historyThisYear;
+    final historyPeriodLabel = _strings.periodLabel(_categoryPeriod, today);
 
     return Scaffold(
-      body: Stack(
-        children: [
-          SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                _HomeTopBar(
-                  onSummaryTap: _showSummaryPage,
-                  onSettingsTap: _showSettingsPage,
-                ),
-                Expanded(
-                  child: _records.isEmpty
-                      ? const _EmptyHome()
-                      : CustomScrollView(
-                          slivers: [
-                            SliverToBoxAdapter(
-                              child: _VehicleHeader(
-                                pages: topVehiclePages,
-                                controller: _topPageController,
-                                selectedIndex: selectedTopIndex < 0
-                                    ? 0
-                                    : selectedTopIndex,
-                                onPageChanged: _changeTopVehiclePage,
-                                onCarTap: _pickTopCar,
-                                onEfficiencyTap: _showEfficiencyPage,
-                              ),
-                            ),
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                _screenPadding,
-                                18,
-                                _screenPadding,
-                                0,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: _StatusGrid(
-                                  monthlyTotal: monthlyTotal,
-                                  yearlyTotal: yearlyTotal,
-                                  receiptCount: visibleRecords
-                                      .where((r) => r.hasReceipt)
-                                      .length,
-                                ),
-                              ),
-                            ),
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                _screenPadding,
-                                _tileGap,
-                                _screenPadding,
-                                0,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: _CategoryTotalStrip(
-                                  period: _categoryPeriod,
-                                  spends: categorySpend,
-                                  onPeriodChanged: (period) {
-                                    setState(() => _categoryPeriod = period);
-                                  },
-                                  onOpen: (spend) => _openCategoryDetail(
-                                    spend: spend,
-                                    periodLabel: _strings.periodLabel(
-                                      _categoryPeriod,
-                                      today,
-                                    ),
-                                    vehicleName: topView.name,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(
-                                _screenPadding,
-                                _sectionGap,
-                                _screenPadding,
-                                _tileGap,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: Text(
-                                  _strings.fuelHistory,
-                                  style: TextStyle(
-                                    color: _ink,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                _screenPadding,
-                                0,
-                                _screenPadding,
-                                108,
-                              ),
-                              sliver: SliverList.separated(
-                                itemCount: visibleRecords.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: _tileGap),
-                                itemBuilder: (context, index) {
-                                  final record = visibleRecords[index];
-                                  final previous =
-                                      index + 1 < visibleRecords.length
-                                      ? visibleRecords[index + 1]
-                                      : null;
-                                  final recordIndex = _records.indexOf(record);
-                                  final efficiency = record.fuelEfficiencyFrom(
-                                    previous,
-                                  );
-                                  final isReferenceEfficiency =
-                                      efficiency != null &&
-                                      !record.usesFullTankMethodWith(previous);
-                                  return _StaggeredSlideFade(
-                                    key: ValueKey(
-                                      'record-${topView.key}-$index',
-                                    ),
-                                    index: index,
-                                    direction: _topAnimationDirection,
-                                    child: _FuelRecordTile(
-                                      record: record,
-                                      efficiency: efficiency,
-                                      isReferenceEfficiency:
-                                          isReferenceEfficiency,
-                                      onTap: () =>
-                                          _showEditRecordSheet(recordIndex),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
+      body: SafeArea(
+        child: Column(
+          children: [
+            _HomeTopBar(
+              onSummaryTap: _showSummaryPage,
+              onSettingsTap: _showSettingsPage,
+            ),
+            Expanded(
+              child: _records.isEmpty
+                  ? const _EmptyHome()
+                  : CustomScrollView(
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: _VehicleHeader(
+                            pages: topVehiclePages,
+                            controller: _topPageController,
+                            selectedIndex: selectedTopIndex < 0
+                                ? 0
+                                : selectedTopIndex,
+                            onPageChanged: _changeTopVehiclePage,
+                            onCarTap: _pickTopCar,
+                            onEfficiencyTap: _showEfficiencyPage,
+                          ),
                         ),
-                ),
-              ],
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            _screenPadding,
+                            18,
+                            _screenPadding,
+                            0,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: _StatusGrid(
+                              monthlyTotal: monthlyTotal,
+                              yearlyTotal: yearlyTotal,
+                              receiptCount: visibleRecords
+                                  .where((r) => r.hasReceipt)
+                                  .length,
+                            ),
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            _screenPadding,
+                            _tileGap,
+                            _screenPadding,
+                            0,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: _CategoryTotalStrip(
+                              period: _categoryPeriod,
+                              spends: categorySpend,
+                              onPeriodChanged: (period) {
+                                setState(() => _categoryPeriod = period);
+                              },
+                              onOpen: (spend) => _openCategoryDetail(
+                                spend: spend,
+                                periodLabel: _strings.periodLabel(
+                                  _categoryPeriod,
+                                  today,
+                                ),
+                                vehicleName: topView.name,
+                              ),
+                            ),
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            _screenPadding,
+                            _sectionGap,
+                            _screenPadding,
+                            _tileGap,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: Text(
+                              historyTitle,
+                              style: TextStyle(
+                                color: _ink,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (categoryRecords.isEmpty)
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(
+                              _screenPadding,
+                              0,
+                              _screenPadding,
+                              28,
+                            ),
+                            sliver: SliverToBoxAdapter(
+                              child: Text(
+                                _strings.noRecordsInPeriod(historyPeriodLabel),
+                                style: TextStyle(
+                                  color: _muted,
+                                  fontSize: 14,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(
+                              _screenPadding,
+                              0,
+                              _screenPadding,
+                              28,
+                            ),
+                            sliver: SliverList.separated(
+                              itemCount: categoryRecords.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: _tileGap),
+                              itemBuilder: (context, index) {
+                                final record = categoryRecords[index];
+                                final fullIndex = selectedRecords.indexOf(
+                                  record,
+                                );
+                                final previous =
+                                    fullIndex >= 0 &&
+                                        fullIndex + 1 < selectedRecords.length
+                                    ? selectedRecords[fullIndex + 1]
+                                    : null;
+                                final recordIndex = _records.indexOf(record);
+                                final efficiency = record.fuelEfficiencyFrom(
+                                  previous,
+                                );
+                                final isReferenceEfficiency =
+                                    efficiency != null &&
+                                    !record.usesFullTankMethodWith(previous);
+                                return _StaggeredSlideFade(
+                                  key: ValueKey(
+                                    'record-${topView.key}-$index-${record.date.millisecondsSinceEpoch}',
+                                  ),
+                                  index: index,
+                                  direction: _topAnimationDirection,
+                                  child: _FuelRecordTile(
+                                    record: record,
+                                    efficiency: efficiency,
+                                    isReferenceEfficiency:
+                                        isReferenceEfficiency,
+                                    onTap: () =>
+                                        _showEditRecordSheet(recordIndex),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
             ),
-          ),
-          Positioned(
-            right: 20,
-            bottom: 92,
-            child: _RecordHintBubble(
-              visible: _showRecordHint,
-              onTap: _hideRecordHint,
+            _HomeRecordDock(
+              showHint: _showRecordHint,
+              onHintTap: _hideRecordHint,
+              onRecordTap: () => _showAddRecordSheet(context),
             ),
-          ),
-          Positioned(
-            right: 22,
-            bottom: 24,
-            child: _RecordActionButton(
-              onTap: () => _showAddRecordSheet(context),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -4958,6 +4976,43 @@ class _CircleIconButton extends StatelessWidget {
           border: Border.all(color: _blue.withValues(alpha: 0.14)),
         ),
         child: Icon(icon, color: _blue, size: 21),
+      ),
+    );
+  }
+}
+
+class _HomeRecordDock extends StatelessWidget {
+  const _HomeRecordDock({
+    required this.showHint,
+    required this.onHintTap,
+    required this.onRecordTap,
+  });
+
+  final bool showHint;
+  final VoidCallback onHintTap;
+  final VoidCallback onRecordTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 22, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          AnimatedSize(
+            alignment: Alignment.bottomRight,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: showHint
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _RecordHintBubble(visible: true, onTap: onHintTap),
+                  )
+                : const SizedBox(width: 0, height: 0),
+          ),
+          _RecordActionButton(onTap: onRecordTap),
+        ],
       ),
     );
   }

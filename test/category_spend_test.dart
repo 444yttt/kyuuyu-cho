@@ -407,6 +407,108 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('home history lists only the selected period', (tester) async {
+    final now = DateTime.now();
+    await _bootCategoryApp(
+      tester,
+      proUnlocked: true,
+      records: [
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 10000,
+          category: 'business',
+          percent: 100,
+        ),
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 6000,
+          category: 'personal',
+          percent: 0,
+          date: DateTime(now.year - 1, 6, 15),
+        ),
+      ],
+    );
+
+    expect(find.text('今年の給油履歴'), findsOneWidget);
+    expect(find.textContaining('¥10,000'), findsWidgets);
+    expect(find.textContaining('¥6,000'), findsNothing);
+
+    await tester.tap(find.text('今月').last);
+    await tester.pumpAndSettle();
+    expect(find.text('今月の給油履歴'), findsOneWidget);
+    expect(find.textContaining('¥10,000'), findsWidgets);
+    expect(find.textContaining('¥6,000'), findsNothing);
+  });
+
+  testWidgets('empty period does not list fills from another year', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    await _bootCategoryApp(
+      tester,
+      proUnlocked: false,
+      records: [
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 6000,
+          category: 'personal',
+          percent: 0,
+          date: DateTime(now.year - 1, 6, 15),
+        ),
+      ],
+    );
+    expect(find.text('今年の給油履歴'), findsOneWidget);
+    expect(find.textContaining('の給油記録はありません'), findsOneWidget);
+    expect(find.textContaining('¥6,000'), findsNothing);
+    expect(find.text('¥0'), findsWidgets);
+  });
+
+  testWidgets('new-record hint does not cover a history row', (tester) async {
+    await _bootCategoryApp(
+      tester,
+      proUnlocked: true,
+      surface: const Size(400, 640),
+      records: [
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 10000,
+          category: 'business',
+          percent: 100,
+        ),
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 8000,
+          category: 'split',
+          percent: 40,
+        ),
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 6000,
+          category: 'personal',
+          percent: 0,
+        ),
+      ],
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+    expect(find.text('新規記録はこちら'), findsOneWidget);
+    await tester.drag(find.text('今年').first, const Offset(0, -420));
+    await tester.pump();
+
+    final hint = tester.getRect(find.text('新規記録はこちら'));
+    final rows = find.textContaining('レシートなし');
+    expect(rows, findsWidgets);
+    for (var index = 0; index < rows.evaluate().length; index += 1) {
+      expect(hint.overlaps(tester.getRect(rows.at(index))), isFalse);
+    }
+  });
 }
 
 Map<String, Object?> _storedRecord({
@@ -415,8 +517,9 @@ Map<String, Object?> _storedRecord({
   required int amountYen,
   required String category,
   required int percent,
+  DateTime? date,
 }) {
-  final now = DateTime.now();
+  final now = date ?? DateTime.now();
   return {
     'carId': carId,
     'carName': carName,
@@ -436,6 +539,8 @@ Future<void> _bootCategoryApp(
   WidgetTester tester, {
   required bool proUnlocked,
   required List<Map<String, Object?>> records,
+  bool settle = true,
+  Size surface = const Size(900, 1600),
 }) async {
   const channel = MethodChannel('jp.ayato.kyuuyuCho/pdf_report');
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -449,7 +554,7 @@ Future<void> _bootCategoryApp(
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
-  tester.view.physicalSize = const Size(900, 1600);
+  tester.view.physicalSize = surface;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -466,5 +571,9 @@ Future<void> _bootCategoryApp(
     'fuel_records': jsonEncode(records),
   });
   await tester.pumpWidget(const KyuuyuChoApp());
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
 }
