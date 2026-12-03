@@ -117,13 +117,14 @@ const double _radiusSm = 8;
 const double _radiusPill = 999;
 const _recordsKey = 'fuel_records';
 const _carsKey = 'cars';
+const _maintenanceKey = 'maintenance_costs';
 const _selectedCarKey = 'selected_car';
 const _setupCompleteKey = 'setup_complete';
 const _proUnlockedKey = 'pro_unlocked';
 const _themePreferenceKey = 'theme_preference';
 const _languagePreferenceKey = 'language_preference';
 const _unitPreferenceKey = 'unit_preference';
-const _backupVersion = 1;
+const _backupVersion = 2;
 const _proProductId = 'jp.ayato.kyuuyuCho.pro';
 String? _documentsDirectoryPath;
 Locale _activeLocale = const Locale('ja', 'JP');
@@ -333,6 +334,30 @@ class _AppStrings {
   String get historyThisYear => isJapanese ? '今年の給油履歴' : 'This year’s history';
   String noRecordsInPeriod(String period) =>
       isJapanese ? '$periodの給油記録はありません' : 'No fuel records in $period';
+  String get maintenance => isJapanese ? '維持費' : 'Running costs';
+  String get addMaintenance => isJapanese ? '維持費を追加' : 'Add running cost';
+  String get editMaintenance => isJapanese ? '維持費を編集' : 'Edit running cost';
+  String get noMaintenanceItems =>
+      isJapanese ? '維持費はまだありません' : 'No running costs yet';
+  String get fuelPlusMaintenance =>
+      isJapanese ? '給油と維持費の合計' : 'Fuel plus running costs';
+  String get fuelCost => isJapanese ? '給油' : 'Fuel';
+  String get once => isJapanese ? '一回' : 'One-off';
+  String get everyMonth => isJapanese ? '毎月' : 'Monthly';
+  String get everyYear => isJapanese ? '毎年' : 'Yearly';
+  String get taxCost => isJapanese ? '税金' : 'Tax';
+  String get insurance => isJapanese ? '保険' : 'Insurance';
+  String get parking => isJapanese ? '駐車場' : 'Parking';
+  String get loan => isJapanese ? 'ローン' : 'Loan';
+  String get inspection => isJapanese ? '車検・整備' : 'Inspection';
+  String get toll => isJapanese ? '高速料金' : 'Tolls';
+  String get otherCost => isJapanese ? 'その他' : 'Other';
+  String get maintenanceKind => isJapanese ? '種類' : 'Type';
+  String get recurrence => isJapanese ? '繰り返し' : 'Repeats';
+  String get firstDate => isJapanese ? '初回の日付' : 'First date';
+  String get perOccurrence => isJapanese ? '1回あたり' : 'Each time';
+  String occurrenceTimes(int count) => isJapanese ? '$count回' : '$count times';
+  String timesAmount(int each, int count) => '${_formatYen(each)} × $count';
   String get fuelEfficiency => isJapanese ? '燃費' : 'Efficiency';
   String get average => isJapanese ? '平均' : 'Average';
   String get previous => isJapanese ? '前回' : 'Previous';
@@ -1437,6 +1462,248 @@ List<MonthCategoryTotals> monthCategoryTotalsOf(
   };
 }
 
+enum MaintenanceKind {
+  tax,
+  insurance,
+  parking,
+  loan,
+  inspection,
+  toll,
+  other;
+
+  String get label {
+    return switch (this) {
+      MaintenanceKind.tax => _strings.taxCost,
+      MaintenanceKind.insurance => _strings.insurance,
+      MaintenanceKind.parking => _strings.parking,
+      MaintenanceKind.loan => _strings.loan,
+      MaintenanceKind.inspection => _strings.inspection,
+      MaintenanceKind.toll => _strings.toll,
+      MaintenanceKind.other => _strings.otherCost,
+    };
+  }
+
+  static MaintenanceKind fromJson(Object? value) {
+    return MaintenanceKind.values.firstWhere(
+      (kind) => kind.name == value,
+      orElse: () => MaintenanceKind.other,
+    );
+  }
+}
+
+enum CostRecurrence {
+  once,
+  monthly,
+  yearly;
+
+  String get label {
+    return switch (this) {
+      CostRecurrence.once => _strings.once,
+      CostRecurrence.monthly => _strings.everyMonth,
+      CostRecurrence.yearly => _strings.everyYear,
+    };
+  }
+
+  static CostRecurrence fromJson(Object? value) {
+    return CostRecurrence.values.firstWhere(
+      (recurrence) => recurrence.name == value,
+      orElse: () => CostRecurrence.once,
+    );
+  }
+}
+
+class MaintenanceCost {
+  const MaintenanceCost({
+    required this.id,
+    required this.carId,
+    required this.kind,
+    required this.amountYen,
+    required this.startDate,
+    this.recurrence = CostRecurrence.once,
+    this.memo = '',
+    this.expenseCategory = ExpenseCategory.personal,
+    this.businessUsePercent = 0,
+  });
+
+  final String id;
+  final String carId;
+  final MaintenanceKind kind;
+  final int amountYen;
+  final DateTime startDate;
+  final CostRecurrence recurrence;
+  final String memo;
+  final ExpenseCategory expenseCategory;
+  final int businessUsePercent;
+
+  int deductibleFor(int occurrences) {
+    return (amountYen * occurrences * businessUsePercent / 100).round();
+  }
+
+  Map<String, Object?> toJson() {
+    return {
+      'id': id,
+      'carId': carId,
+      'kind': kind.name,
+      'amountYen': amountYen,
+      'startDate': startDate.toIso8601String(),
+      'recurrence': recurrence.name,
+      'memo': memo,
+      'expenseCategory': expenseCategory.name,
+      'businessUsePercent': businessUsePercent,
+    };
+  }
+
+  static MaintenanceCost fromJson(Map<String, Object?> json) {
+    final expenseCategory = ExpenseCategory.fromJson(json['expenseCategory']);
+    final percent =
+        (json['businessUsePercent'] as num?)?.toInt() ??
+        switch (expenseCategory) {
+          ExpenseCategory.personal => 0,
+          ExpenseCategory.business => 100,
+          ExpenseCategory.split => 50,
+        };
+    return MaintenanceCost(
+      id: json['id'] as String? ?? _createLocalId('cost'),
+      carId: json['carId'] as String? ?? '',
+      kind: MaintenanceKind.fromJson(json['kind']),
+      amountYen: (json['amountYen'] as num?)?.toInt() ?? 0,
+      startDate:
+          DateTime.tryParse(json['startDate'] as String? ?? '') ??
+          DateTime.now(),
+      recurrence: CostRecurrence.fromJson(json['recurrence']),
+      memo: json['memo'] as String? ?? '',
+      expenseCategory: expenseCategory,
+      businessUsePercent: percent.clamp(0, 100).toInt(),
+    );
+  }
+}
+
+List<MaintenanceCost> maintenanceCostsFromJsonList(Object? value) {
+  if (value is! List) {
+    return const [];
+  }
+  return value
+      .whereType<Map>()
+      .map((item) => MaintenanceCost.fromJson(Map<String, Object?>.from(item)))
+      .where((cost) => cost.carId.isNotEmpty)
+      .toList();
+}
+
+DateTime maintenancePeriodStart(SpendPeriod period, DateTime now) {
+  return switch (period) {
+    SpendPeriod.month => DateTime(now.year, now.month, 1),
+    SpendPeriod.year => DateTime(now.year, 1, 1),
+    SpendPeriod.all => DateTime(1970, 1, 1),
+  };
+}
+
+DateTime maintenancePeriodEnd(SpendPeriod period, DateTime now) {
+  return switch (period) {
+    SpendPeriod.month => DateTime(now.year, now.month + 1, 1),
+    SpendPeriod.year => DateTime(now.year + 1, 1, 1),
+    SpendPeriod.all => DateTime(now.year + 1, 1, 1),
+  };
+}
+
+int _daysInMonth(int year, int month) => DateTime(year, month + 1, 0).day;
+
+DateTime _occurrenceOn(DateTime anchor, int year, int month) {
+  final day = anchor.day > _daysInMonth(year, month)
+      ? _daysInMonth(year, month)
+      : anchor.day;
+  return DateTime(year, month, day);
+}
+
+int maintenanceOccurrenceCount(
+  MaintenanceCost cost,
+  DateTime periodStart,
+  DateTime periodEndExclusive,
+) {
+  final anchor = DateTime(
+    cost.startDate.year,
+    cost.startDate.month,
+    cost.startDate.day,
+  );
+  final start = DateTime(periodStart.year, periodStart.month, periodStart.day);
+  final end = DateTime(
+    periodEndExclusive.year,
+    periodEndExclusive.month,
+    periodEndExclusive.day,
+  );
+  if (!end.isAfter(start)) {
+    return 0;
+  }
+  var count = 0;
+  switch (cost.recurrence) {
+    case CostRecurrence.once:
+      if (!anchor.isBefore(start) && anchor.isBefore(end)) {
+        count = 1;
+      }
+    case CostRecurrence.monthly:
+      var year = anchor.year;
+      var month = anchor.month;
+      for (var index = 0; index < 600; index += 1) {
+        final occurrence = _occurrenceOn(anchor, year, month);
+        if (!occurrence.isBefore(end)) {
+          break;
+        }
+        if (!occurrence.isBefore(anchor) && !occurrence.isBefore(start)) {
+          count += 1;
+        }
+        month += 1;
+        if (month > 12) {
+          month = 1;
+          year += 1;
+        }
+      }
+    case CostRecurrence.yearly:
+      for (var year = anchor.year; year < anchor.year + 600; year += 1) {
+        final occurrence = _occurrenceOn(anchor, year, anchor.month);
+        if (!occurrence.isBefore(end)) {
+          break;
+        }
+        if (!occurrence.isBefore(anchor) && !occurrence.isBefore(start)) {
+          count += 1;
+        }
+      }
+  }
+  return count;
+}
+
+int maintenanceOccurrencesInPeriod(
+  MaintenanceCost cost,
+  SpendPeriod period,
+  DateTime now,
+) {
+  return maintenanceOccurrenceCount(
+    cost,
+    maintenancePeriodStart(period, now),
+    maintenancePeriodEnd(period, now),
+  );
+}
+
+int maintenanceAmountInPeriod(
+  MaintenanceCost cost,
+  SpendPeriod period,
+  DateTime now,
+) {
+  return cost.amountYen * maintenanceOccurrencesInPeriod(cost, period, now);
+}
+
+int maintenanceTotalInPeriod(
+  Iterable<MaintenanceCost> costs,
+  SpendPeriod period,
+  DateTime now, {
+  String? carId,
+}) {
+  return costs
+      .where((cost) => carId == null || cost.carId == carId)
+      .fold<int>(
+        0,
+        (sum, cost) => sum + maintenanceAmountInPeriod(cost, period, now),
+      );
+}
+
 class PdfReportService {
   static const _channel = MethodChannel('jp.ayato.kyuuyuCho/pdf_report');
 
@@ -1829,6 +2096,38 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
   ]..sort((a, b) => b.date.compareTo(a.date));
 }
 
+List<MaintenanceCost> _sampleMaintenanceCosts(DateTime today) {
+  final yearStart = DateTime(today.year, 1, 1);
+  final monthStart = DateTime(today.year, today.month, 1);
+  return [
+    MaintenanceCost(
+      id: 'sample_range_insurance',
+      carId: 'sample_range_rover',
+      kind: MaintenanceKind.insurance,
+      amountYen: 10000,
+      startDate: yearStart,
+      recurrence: CostRecurrence.monthly,
+      memo: 'サンプル',
+    ),
+    MaintenanceCost(
+      id: 'sample_range_inspection',
+      carId: 'sample_range_rover',
+      kind: MaintenanceKind.inspection,
+      amountYen: 50000,
+      startDate: monthStart,
+      recurrence: CostRecurrence.once,
+    ),
+    MaintenanceCost(
+      id: 'sample_lm_parking',
+      carId: 'sample_lexus_lm',
+      kind: MaintenanceKind.parking,
+      amountYen: 20000,
+      startDate: yearStart,
+      recurrence: CostRecurrence.monthly,
+    ),
+  ];
+}
+
 class FuelHomePage extends StatefulWidget {
   const FuelHomePage({
     super.key,
@@ -1853,6 +2152,7 @@ class FuelHomePage extends StatefulWidget {
 
 class _FuelHomePageState extends State<FuelHomePage> {
   final List<FuelRecord> _records = <FuelRecord>[];
+  final List<MaintenanceCost> _maintenance = <MaintenanceCost>[];
   final PageController _topPageController = PageController();
 
   final List<CarProfile> _cars = List<CarProfile>.of(_sampleCars);
@@ -1912,14 +2212,28 @@ class _FuelHomePageState extends State<FuelHomePage> {
     final yearlyRecords = visibleRecords
         .where((record) => recordInSpendPeriod(record, SpendPeriod.year, today))
         .toList();
-    final monthlyTotal = monthlyRecords.fold<int>(
-      0,
-      (total, record) => total + record.amountYen,
-    );
-    final yearlyTotal = yearlyRecords.fold<int>(
-      0,
-      (total, record) => total + record.amountYen,
-    );
+    final monthlyTotal =
+        monthlyRecords.fold<int>(
+          0,
+          (total, record) => total + record.amountYen,
+        ) +
+        maintenanceTotalInPeriod(
+          _maintenance,
+          SpendPeriod.month,
+          today,
+          carId: topView.key,
+        );
+    final yearlyTotal =
+        yearlyRecords.fold<int>(
+          0,
+          (total, record) => total + record.amountYen,
+        ) +
+        maintenanceTotalInPeriod(
+          _maintenance,
+          SpendPeriod.year,
+          today,
+          carId: topView.key,
+        );
     final categoryRecords = _categoryPeriod == SpendPeriod.month
         ? monthlyRecords
         : yearlyRecords;
@@ -1974,6 +2288,20 @@ class _FuelHomePageState extends State<FuelHomePage> {
                         SliverPadding(
                           padding: const EdgeInsets.fromLTRB(
                             _screenPadding,
+                            8,
+                            _screenPadding,
+                            0,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: Text(
+                              _strings.fuelPlusMaintenance,
+                              style: TextStyle(color: _muted, fontSize: 12),
+                            ),
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            _screenPadding,
                             _tileGap,
                             _screenPadding,
                             0,
@@ -1992,6 +2320,30 @@ class _FuelHomePageState extends State<FuelHomePage> {
                                   today,
                                 ),
                                 vehicleName: topView.name,
+                              ),
+                            ),
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            _screenPadding,
+                            _sectionGap,
+                            _screenPadding,
+                            0,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: _MaintenancePanel(
+                              costs: _maintenance
+                                  .where((cost) => cost.carId == topView.key)
+                                  .toList(),
+                              period: _categoryPeriod,
+                              now: today,
+                              onAdd: () => _editMaintenance(carId: topView.key),
+                              onOpenKind: (kind) => _openMaintenanceKind(
+                                kind: kind,
+                                carId: topView.key,
+                                vehicleName: topView.name,
+                                period: _categoryPeriod,
                               ),
                             ),
                           ),
@@ -2155,6 +2507,75 @@ class _FuelHomePageState extends State<FuelHomePage> {
     return result;
   }
 
+  Future<Object?> _editMaintenance({
+    MaintenanceCost? existing,
+    String? carId,
+    MaintenanceKind? kind,
+  }) async {
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _MaintenanceEditorSheet(
+        cars: _cars,
+        proUnlocked: _proUnlocked,
+        existing: existing,
+        initialCarId: existing?.carId ?? carId ?? _selectedCarId,
+        initialKind: existing?.kind ?? kind ?? MaintenanceKind.insurance,
+      ),
+    );
+    if (result == null) {
+      return null;
+    }
+    setState(() {
+      if (result is MaintenanceCost) {
+        final index = _maintenance.indexWhere((cost) => cost.id == result.id);
+        if (index >= 0) {
+          _maintenance[index] = result;
+        } else {
+          _maintenance.add(result);
+        }
+      } else if (result is _DeleteMaintenanceAction) {
+        _maintenance.removeWhere((cost) => cost.id == result.id);
+      }
+    });
+    await _saveStoredData();
+    return result;
+  }
+
+  Future<void> _openMaintenanceKind({
+    required MaintenanceKind kind,
+    required SpendPeriod period,
+    String? carId,
+    String? vehicleName,
+  }) {
+    final now = DateTime.now();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _MaintenanceDetailPage(
+          kind: kind,
+          period: period,
+          now: now,
+          vehicleName: vehicleName,
+          costs: _maintenance
+              .where(
+                (cost) =>
+                    cost.kind == kind && (carId == null || cost.carId == carId),
+              )
+              .toList(),
+          carName: (id) {
+            final matches = _cars.where((car) => car.id == id);
+            return matches.isEmpty ? id : matches.first.name;
+          },
+          onEdit: (existing) =>
+              _editMaintenance(existing: existing, carId: carId, kind: kind),
+          onAdd: () => _editMaintenance(carId: carId, kind: kind),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openCategoryDetail({
     required CategorySpend spend,
     required String periodLabel,
@@ -2277,7 +2698,9 @@ class _FuelHomePageState extends State<FuelHomePage> {
         builder: (context) => SummaryPage(
           records: _records,
           cars: _cars,
+          maintenance: _maintenance,
           onEditRecord: _proUnlocked ? _editStoredRecord : null,
+          onEditMaintenance: _editMaintenance,
         ),
       ),
     );
@@ -2302,6 +2725,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
         builder: (context) => SettingsPage(
           cars: List<CarProfile>.of(_cars),
           records: List<FuelRecord>.of(_records),
+          maintenance: List<MaintenanceCost>.of(_maintenance),
           proUnlocked: _proUnlocked,
           themePreference: widget.themePreference,
           languagePreference: widget.languagePreference,
@@ -2338,6 +2762,9 @@ class _FuelHomePageState extends State<FuelHomePage> {
       _records
         ..clear()
         ..addAll(result.records);
+      _maintenance
+        ..clear()
+        ..addAll(result.maintenance);
       if (!_cars.any((car) => car.id == _selectedCarId)) {
         _selectedCarId = _cars.first.id;
       }
@@ -2352,6 +2779,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
     final prefs = await SharedPreferences.getInstance();
     final recordsJson = prefs.getString(_recordsKey);
     final carsJson = prefs.getString(_carsKey);
+    final maintenanceJson = prefs.getString(_maintenanceKey);
     _selectedCarId = prefs.getString(_selectedCarKey);
     var migratedStoredSamples = false;
     var migratedMediaPaths = false;
@@ -2389,6 +2817,14 @@ class _FuelHomePageState extends State<FuelHomePage> {
         )
         ..sort((a, b) => b.date.compareTo(a.date));
     }
+
+    _maintenance
+      ..clear()
+      ..addAll(
+        maintenanceCostsFromJsonList(
+          maintenanceJson == null ? null : jsonDecode(maintenanceJson),
+        ),
+      );
 
     if (carsJson != null) {
       final decoded = jsonDecode(carsJson) as List<dynamic>;
@@ -2526,6 +2962,10 @@ class _FuelHomePageState extends State<FuelHomePage> {
     await prefs.setString(
       _carsKey,
       jsonEncode(_cars.map((car) => car.toJson()).toList()),
+    );
+    await prefs.setString(
+      _maintenanceKey,
+      jsonEncode(_maintenance.map((cost) => cost.toJson()).toList()),
     );
     await prefs.setString(_selectedCarKey, _selectedCarId ?? _cars.first.id);
     await prefs.setBool(_setupCompleteKey, _setupComplete);
@@ -3955,12 +4395,21 @@ class SummaryPage extends StatefulWidget {
     super.key,
     required this.records,
     required this.cars,
+    this.maintenance = const [],
     this.onEditRecord,
+    this.onEditMaintenance,
   });
 
   final List<FuelRecord> records;
   final List<CarProfile> cars;
+  final List<MaintenanceCost> maintenance;
   final Future<Object?> Function(FuelRecord record)? onEditRecord;
+  final Future<Object?> Function({
+    MaintenanceCost? existing,
+    String? carId,
+    MaintenanceKind? kind,
+  })?
+  onEditMaintenance;
 
   @override
   State<SummaryPage> createState() => _SummaryPageState();
@@ -3971,6 +4420,22 @@ class _SummaryPageState extends State<SummaryPage> {
 
   Future<Object?> _editRecord(FuelRecord record) async {
     final result = await widget.onEditRecord?.call(record);
+    if (mounted) {
+      setState(() {});
+    }
+    return result;
+  }
+
+  Future<Object?> _editMaintenance({
+    MaintenanceCost? existing,
+    String? carId,
+    MaintenanceKind? kind,
+  }) async {
+    final result = await widget.onEditMaintenance?.call(
+      existing: existing,
+      carId: carId,
+      kind: kind,
+    );
     if (mounted) {
       setState(() {});
     }
@@ -4001,10 +4466,16 @@ class _SummaryPageState extends State<SummaryPage> {
     final periodRecords = widget.records
         .where((record) => recordInSpendPeriod(record, _period, now))
         .toList();
-    final periodTotal = periodRecords.fold<int>(
+    final fuelTotal = periodRecords.fold<int>(
       0,
       (total, record) => total + record.amountYen,
     );
+    final runningTotal = maintenanceTotalInPeriod(
+      widget.maintenance,
+      _period,
+      now,
+    );
+    final periodTotal = fuelTotal + runningTotal;
     final periodLiters = periodRecords.fold<double>(
       0,
       (total, record) => total + record.liters,
@@ -4067,6 +4538,46 @@ class _SummaryPageState extends State<SummaryPage> {
               label: _strings.receipts,
               value: _strings.receiptCount(receiptCount),
             ),
+            const SizedBox(height: _space8),
+            Text(
+              '${_strings.fuelCost} ${_formatYen(fuelTotal)} · ${_strings.maintenance} ${_formatYen(runningTotal)}',
+              style: TextStyle(color: _muted, fontSize: 12),
+            ),
+            const SizedBox(height: _sectionGap),
+            _MaintenancePanel(
+              costs: widget.maintenance,
+              period: _period,
+              now: now,
+              onAdd: widget.onEditMaintenance == null
+                  ? null
+                  : () => _editMaintenance(),
+              onOpenKind: (kind) {
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (context) => _MaintenanceDetailPage(
+                      kind: kind,
+                      period: _period,
+                      now: now,
+                      costs: widget.maintenance
+                          .where((cost) => cost.kind == kind)
+                          .toList(),
+                      carName: (id) {
+                        final matches = widget.cars.where(
+                          (car) => car.id == id,
+                        );
+                        return matches.isEmpty ? id : matches.first.name;
+                      },
+                      onEdit: widget.onEditMaintenance == null
+                          ? null
+                          : (existing) => _editMaintenance(existing: existing),
+                      onAdd: widget.onEditMaintenance == null
+                          ? null
+                          : () => _editMaintenance(kind: kind),
+                    ),
+                  ),
+                );
+              },
+            ),
             const SizedBox(height: _sectionGap),
             _SettingsSectionTitle(_strings.byCategory),
             for (final spend in spends) ...[
@@ -4083,12 +4594,45 @@ class _SummaryPageState extends State<SummaryPage> {
               _CarSummaryTile(
                 car: car,
                 records: periodRecords.where(car.matchesRecord).toList(),
+                costs: widget.maintenance
+                    .where((cost) => cost.carId == car.id)
+                    .toList(),
+                period: _period,
+                now: now,
                 periodLabel: periodLabel,
                 onOpen: (spend) => _openDetail(
                   spend: spend,
                   periodLabel: periodLabel,
                   vehicleName: car.name,
                 ),
+                onOpenMaintenance: (kind) {
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (context) => _MaintenanceDetailPage(
+                        kind: kind,
+                        period: _period,
+                        now: now,
+                        vehicleName: car.name,
+                        costs: widget.maintenance
+                            .where(
+                              (cost) =>
+                                  cost.kind == kind && cost.carId == car.id,
+                            )
+                            .toList(),
+                        carName: (_) => car.name,
+                        onEdit: widget.onEditMaintenance == null
+                            ? null
+                            : (existing) => _editMaintenance(
+                                existing: existing,
+                                carId: car.id,
+                              ),
+                        onAdd: widget.onEditMaintenance == null
+                            ? null
+                            : () => _editMaintenance(carId: car.id, kind: kind),
+                      ),
+                    ),
+                  );
+                },
               ),
             if (months.isNotEmpty) ...[
               const SizedBox(height: _sectionGap),
@@ -4334,18 +4878,27 @@ class _CarSummaryTile extends StatelessWidget {
   const _CarSummaryTile({
     required this.car,
     required this.records,
+    required this.costs,
+    required this.period,
+    required this.now,
     required this.periodLabel,
     required this.onOpen,
+    required this.onOpenMaintenance,
   });
 
   final CarProfile car;
   final List<FuelRecord> records;
+  final List<MaintenanceCost> costs;
+  final SpendPeriod period;
+  final DateTime now;
   final String periodLabel;
   final ValueChanged<CategorySpend> onOpen;
+  final ValueChanged<MaintenanceKind> onOpenMaintenance;
 
   @override
   Widget build(BuildContext context) {
-    final total = records.fold<int>(0, (sum, record) => sum + record.amountYen);
+    final fuel = records.fold<int>(0, (sum, record) => sum + record.amountYen);
+    final running = maintenanceTotalInPeriod(costs, period, now, carId: car.id);
     final liters = records.fold<double>(
       0,
       (sum, record) => sum + record.liters,
@@ -4354,15 +4907,21 @@ class _CarSummaryTile extends StatelessWidget {
       icon: Icons.directions_car_outlined,
       title: car.name,
       subtitle:
-          '${car.model.isEmpty ? _strings.noModel : car.model} ・ ${_strings.recordTimes(records.length)} ・ ${_formatVolume(liters)} ・ ${_formatYen(total)}',
+          '${car.model.isEmpty ? _strings.noModel : car.model} ・ ${_strings.recordTimes(records.length)} ・ ${_formatVolume(liters)} ・ ${_formatYen(fuel + running)}',
       trailing: Icons.chevron_right,
-      onTap: () => _showCarSummary(context, total: total, liters: liters),
+      onTap: () => _showCarSummary(
+        context,
+        fuel: fuel,
+        running: running,
+        liters: liters,
+      ),
     );
   }
 
   void _showCarSummary(
     BuildContext context, {
-    required int total,
+    required int fuel,
+    required int running,
     required double liters,
   }) {
     final spends = categorySpendOf(records);
@@ -4405,7 +4964,15 @@ class _CarSummaryTile extends StatelessWidget {
                 label: _strings.totalVolume,
                 value: _formatVolume(liters),
               ),
-              _MetricRow(label: _strings.totalCost, value: _formatYen(total)),
+              _MetricRow(
+                label: _strings.totalCost,
+                value: _formatYen(fuel + running),
+              ),
+              _MetricRow(label: _strings.fuelCost, value: _formatYen(fuel)),
+              _MetricRow(
+                label: _strings.maintenance,
+                value: _formatYen(running),
+              ),
               const SizedBox(height: _space8),
               for (final spend in spends) ...[
                 _CategorySpendTile(
@@ -4417,6 +4984,17 @@ class _CarSummaryTile extends StatelessWidget {
                 ),
                 const SizedBox(height: _tileGap),
               ],
+              const SizedBox(height: _space8),
+              _MaintenancePanel(
+                costs: costs,
+                period: period,
+                now: now,
+                onAdd: null,
+                onOpenKind: (kind) {
+                  Navigator.pop(context);
+                  onOpenMaintenance(kind);
+                },
+              ),
               const SizedBox(height: _space4),
               FilledButton(
                 onPressed: () => Navigator.pop(context),
@@ -4981,6 +5559,620 @@ class _CircleIconButton extends StatelessWidget {
   }
 }
 
+class _MaintenancePanel extends StatelessWidget {
+  const _MaintenancePanel({
+    required this.costs,
+    required this.period,
+    required this.now,
+    required this.onOpenKind,
+    this.onAdd,
+  });
+
+  final List<MaintenanceCost> costs;
+  final SpendPeriod period;
+  final DateTime now;
+  final ValueChanged<MaintenanceKind> onOpenKind;
+  final VoidCallback? onAdd;
+
+  @override
+  Widget build(BuildContext context) {
+    final kinds = [
+      for (final kind in MaintenanceKind.values)
+        if (costs.any((cost) => cost.kind == kind)) kind,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _SettingsSectionTitle(_strings.maintenance)),
+            if (onAdd != null)
+              TextButton(
+                onPressed: onAdd,
+                child: Text(_strings.addMaintenance),
+              ),
+          ],
+        ),
+        if (kinds.isEmpty)
+          Text(
+            _strings.noMaintenanceItems,
+            style: TextStyle(color: _muted, height: 1.4),
+          )
+        else
+          for (final kind in kinds) ...[
+            _MaintenanceKindTile(
+              kind: kind,
+              costs: costs.where((cost) => cost.kind == kind).toList(),
+              period: period,
+              now: now,
+              onTap: () => onOpenKind(kind),
+            ),
+            const SizedBox(height: _tileGap),
+          ],
+      ],
+    );
+  }
+}
+
+class _MaintenanceKindTile extends StatelessWidget {
+  const _MaintenanceKindTile({
+    required this.kind,
+    required this.costs,
+    required this.period,
+    required this.now,
+    required this.onTap,
+  });
+
+  final MaintenanceKind kind;
+  final List<MaintenanceCost> costs;
+  final SpendPeriod period;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = maintenanceTotalInPeriod(costs, period, now);
+    final occurrences = costs.fold<int>(
+      0,
+      (sum, cost) => sum + maintenanceOccurrencesInPeriod(cost, period, now),
+    );
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      kind.label,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      _strings.occurrenceTimes(occurrences),
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                _formatYen(total),
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(width: _space4),
+              Icon(Icons.chevron_right, color: _muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MaintenanceDetailPage extends StatefulWidget {
+  const _MaintenanceDetailPage({
+    required this.kind,
+    required this.period,
+    required this.now,
+    required this.costs,
+    required this.carName,
+    this.vehicleName,
+    this.onEdit,
+    this.onAdd,
+  });
+
+  final MaintenanceKind kind;
+  final SpendPeriod period;
+  final DateTime now;
+  final List<MaintenanceCost> costs;
+  final String? vehicleName;
+  final String Function(String carId) carName;
+  final Future<Object?> Function(MaintenanceCost existing)? onEdit;
+  final Future<Object?> Function()? onAdd;
+
+  @override
+  State<_MaintenanceDetailPage> createState() => _MaintenanceDetailPageState();
+}
+
+class _MaintenanceDetailPageState extends State<_MaintenanceDetailPage> {
+  late final List<MaintenanceCost> _costs = List.of(widget.costs);
+
+  void _apply(Object? result) {
+    if (result is MaintenanceCost) {
+      final index = _costs.indexWhere((cost) => cost.id == result.id);
+      final inScope = result.kind == widget.kind;
+      if (!inScope) {
+        if (index >= 0) {
+          _costs.removeAt(index);
+        }
+        return;
+      }
+      if (index >= 0) {
+        _costs[index] = result;
+      } else {
+        _costs.add(result);
+      }
+    } else if (result is _DeleteMaintenanceAction) {
+      _costs.removeWhere((cost) => cost.id == result.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = maintenanceTotalInPeriod(_costs, widget.period, widget.now);
+    final periodLabel = _strings.periodLabel(widget.period, widget.now);
+    final scope = widget.vehicleName == null
+        ? periodLabel
+        : '${widget.vehicleName} · $periodLabel';
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          widget.kind.label,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _tileGap,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            Text(
+              scope,
+              style: TextStyle(color: _muted, fontSize: 13),
+            ),
+            const SizedBox(height: _tileGap),
+            _SummaryMetric(
+              label: _strings.maintenance,
+              value: _formatYen(total),
+            ),
+            const SizedBox(height: _sectionGap),
+            if (widget.onAdd != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: _tileGap),
+                child: OutlinedButton(
+                  onPressed: () async {
+                    final result = await widget.onAdd!.call();
+                    if (!mounted || result == null) {
+                      return;
+                    }
+                    setState(() => _apply(result));
+                  },
+                  child: Text(_strings.addMaintenance),
+                ),
+              ),
+            if (_costs.isEmpty)
+              Text(
+                _strings.noMaintenanceItems,
+                style: TextStyle(color: _muted, height: 1.4),
+              )
+            else
+              for (final cost in _costs) ...[
+                _MaintenanceItemTile(
+                  cost: cost,
+                  period: widget.period,
+                  now: widget.now,
+                  carName: widget.carName(cost.carId),
+                  onTap: widget.onEdit == null
+                      ? null
+                      : () async {
+                          final result = await widget.onEdit!.call(cost);
+                          if (!mounted || result == null) {
+                            return;
+                          }
+                          setState(() => _apply(result));
+                        },
+                ),
+                const SizedBox(height: _tileGap),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MaintenanceItemTile extends StatelessWidget {
+  const _MaintenanceItemTile({
+    required this.cost,
+    required this.period,
+    required this.now,
+    required this.carName,
+    this.onTap,
+  });
+
+  final MaintenanceCost cost;
+  final SpendPeriod period;
+  final DateTime now;
+  final String carName;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = maintenanceOccurrencesInPeriod(cost, period, now);
+    final total = maintenanceAmountInPeriod(cost, period, now);
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$carName · ${cost.recurrence.label}',
+                      style: TextStyle(
+                        color: _ink,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      '${_strings.timesAmount(cost.amountYen, count)} · ${_strings.perOccurrence} ${_formatYen(cost.amountYen)}',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                    if (cost.memo.isNotEmpty)
+                      Text(
+                        cost.memo,
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              Text(
+                _formatYen(total),
+                style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: _space4),
+                Icon(Icons.chevron_right, color: _muted),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DeleteMaintenanceAction {
+  const _DeleteMaintenanceAction(this.id);
+  final String id;
+}
+
+class _MaintenanceEditorSheet extends StatefulWidget {
+  const _MaintenanceEditorSheet({
+    required this.cars,
+    required this.proUnlocked,
+    this.existing,
+    this.initialCarId,
+    this.initialKind = MaintenanceKind.insurance,
+  });
+
+  final List<CarProfile> cars;
+  final bool proUnlocked;
+  final MaintenanceCost? existing;
+  final String? initialCarId;
+  final MaintenanceKind initialKind;
+
+  @override
+  State<_MaintenanceEditorSheet> createState() =>
+      _MaintenanceEditorSheetState();
+}
+
+class _MaintenanceEditorSheetState extends State<_MaintenanceEditorSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late String _carId = _initialCarId();
+  late MaintenanceKind _kind = widget.existing?.kind ?? widget.initialKind;
+  late CostRecurrence _recurrence =
+      widget.existing?.recurrence ?? CostRecurrence.monthly;
+  late DateTime _startDate = widget.existing?.startDate ?? DateTime.now();
+  late ExpenseCategory _expenseCategory = widget.proUnlocked
+      ? widget.existing?.expenseCategory ?? ExpenseCategory.personal
+      : ExpenseCategory.personal;
+  late int _businessUsePercent = widget.proUnlocked
+      ? widget.existing?.businessUsePercent ?? 0
+      : 0;
+  late final TextEditingController _amountController = TextEditingController(
+    text: widget.existing == null ? '' : widget.existing!.amountYen.toString(),
+  );
+  late final TextEditingController _memoController = TextEditingController(
+    text: widget.existing?.memo ?? '',
+  );
+
+  String _initialCarId() {
+    final existing = widget.existing?.carId;
+    if (existing != null && widget.cars.any((car) => car.id == existing)) {
+      return existing;
+    }
+    final initial = widget.initialCarId;
+    if (initial != null && widget.cars.any((car) => car.id == initial)) {
+      return initial;
+    }
+    return widget.cars.first.id;
+  }
+
+  CarProfile get _car => widget.cars.firstWhere((car) => car.id == _carId);
+
+  int? get _amount => _parseUserNumber(_amountController.text)?.round();
+
+  int get _effectivePercent {
+    return switch (_expenseCategory) {
+      ExpenseCategory.personal => 0,
+      ExpenseCategory.business => 100,
+      ExpenseCategory.split => _businessUsePercent.clamp(1, 99).toInt(),
+    };
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _memoController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 24),
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.existing == null
+                          ? _strings.addMaintenance
+                          : _strings.editMaintenance,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  FilledButton(onPressed: _save, child: Text(_strings.save)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _strings.maintenanceKind,
+                style: TextStyle(color: _muted, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final kind in MaintenanceKind.values)
+                    _ExpenseChoiceChip(
+                      label: kind.label,
+                      selected: _kind == kind,
+                      onTap: () => setState(() => _kind = kind),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                _strings.recurrence,
+                style: TextStyle(color: _muted, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  for (final recurrence in CostRecurrence.values) ...[
+                    Expanded(
+                      child: _ExpenseChoiceChip(
+                        label: recurrence.label,
+                        selected: _recurrence == recurrence,
+                        onTap: () => setState(() => _recurrence = recurrence),
+                      ),
+                    ),
+                    if (recurrence != CostRecurrence.values.last)
+                      const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 16),
+              _NumberField(
+                controller: _amountController,
+                label: _strings.perOccurrence,
+                prefix: '¥',
+                integerOnly: true,
+              ),
+              const SizedBox(height: 12),
+              _SelectionField(
+                label: _strings.vehicle,
+                value: _car.displayName,
+                icon: Icons.directions_car_outlined,
+                onTap: _pickCar,
+              ),
+              const SizedBox(height: 12),
+              _SelectionField(
+                label: _strings.firstDate,
+                value: _formatDateFull(_startDate),
+                icon: Icons.calendar_today_outlined,
+                onTap: _pickDate,
+              ),
+              if (widget.proUnlocked) ...[
+                const SizedBox(height: 12),
+                _ExpenseSelector(
+                  selected: _expenseCategory,
+                  businessUsePercent: _effectivePercent,
+                  amount: _amount,
+                  onCategoryChanged: (category) {
+                    setState(() {
+                      _expenseCategory = category;
+                      _businessUsePercent = switch (category) {
+                        ExpenseCategory.personal => 0,
+                        ExpenseCategory.business => 100,
+                        ExpenseCategory.split => _businessUsePercent.clamp(
+                          1,
+                          99,
+                        ),
+                      };
+                    });
+                  },
+                  onPercentChanged: (value) {
+                    setState(() {
+                      _businessUsePercent = value.round().clamp(1, 99);
+                    });
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _memoController,
+                minLines: 1,
+                maxLines: 3,
+                decoration: _softInputDecoration(
+                  labelText: _strings.note,
+                  icon: Icons.notes_outlined,
+                ),
+              ),
+              if (widget.existing != null) ...[
+                const SizedBox(height: 16),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(
+                    context,
+                    _DeleteMaintenanceAction(widget.existing!.id),
+                  ),
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text(_strings.deleteAction),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _deepRed,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickCar() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final car in widget.cars)
+              ListTile(
+                title: Text(car.displayName, style: TextStyle(color: _ink)),
+                onTap: () => Navigator.pop(context, car.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _carId = picked);
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _startDate,
+      firstDate: DateTime(1970),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null) {
+      return;
+    }
+    setState(() => _startDate = picked);
+  }
+
+  void _save() {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    final amount = _amount;
+    if (amount == null) {
+      return;
+    }
+    final keptCategory = widget.proUnlocked
+        ? _expenseCategory
+        : widget.existing?.expenseCategory ?? ExpenseCategory.personal;
+    final keptPercent = widget.proUnlocked
+        ? _effectivePercent
+        : widget.existing?.businessUsePercent ?? 0;
+    Navigator.pop(
+      context,
+      MaintenanceCost(
+        id: widget.existing?.id ?? _createLocalId('cost'),
+        carId: _carId,
+        kind: _kind,
+        amountYen: amount,
+        startDate: DateTime(_startDate.year, _startDate.month, _startDate.day),
+        recurrence: _recurrence,
+        memo: _memoController.text.trim(),
+        expenseCategory: keptCategory,
+        businessUsePercent: keptPercent,
+      ),
+    );
+  }
+}
+
 class _HomeRecordDock extends StatelessWidget {
   const _HomeRecordDock({
     required this.showHint,
@@ -5215,6 +6407,7 @@ class _SettingsResult {
   const _SettingsResult({
     required this.cars,
     required this.records,
+    required this.maintenance,
     required this.proUnlocked,
     required this.themePreference,
     required this.languagePreference,
@@ -5223,6 +6416,7 @@ class _SettingsResult {
 
   final List<CarProfile> cars;
   final List<FuelRecord> records;
+  final List<MaintenanceCost> maintenance;
   final bool proUnlocked;
   final AppThemePreference themePreference;
   final AppLanguagePreference languagePreference;
@@ -5234,6 +6428,7 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.cars,
     required this.records,
+    required this.maintenance,
     required this.proUnlocked,
     required this.themePreference,
     required this.languagePreference,
@@ -5245,6 +6440,7 @@ class SettingsPage extends StatefulWidget {
 
   final List<CarProfile> cars;
   final List<FuelRecord> records;
+  final List<MaintenanceCost> maintenance;
   final bool proUnlocked;
   final AppThemePreference themePreference;
   final AppLanguagePreference languagePreference;
@@ -5260,6 +6456,9 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final List<CarProfile> _cars = List<CarProfile>.of(widget.cars);
   late final List<FuelRecord> _records = List<FuelRecord>.of(widget.records);
+  late final List<MaintenanceCost> _maintenance = List<MaintenanceCost>.of(
+    widget.maintenance,
+  );
   late bool _proUnlocked = widget.proUnlocked;
   late AppThemePreference _themePreference = widget.themePreference;
   late AppLanguagePreference _languagePreference = widget.languagePreference;
@@ -5484,6 +6683,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return _SettingsResult(
       cars: List<CarProfile>.of(_cars),
       records: List<FuelRecord>.of(_records),
+      maintenance: List<MaintenanceCost>.of(_maintenance),
       proUnlocked: _proUnlocked,
       themePreference: _themePreference,
       languagePreference: _languagePreference,
@@ -5504,6 +6704,10 @@ class _SettingsPageState extends State<SettingsPage> {
     await prefs.setString(
       _recordsKey,
       jsonEncode(_records.map((record) => record.toJson()).toList()),
+    );
+    await prefs.setString(
+      _maintenanceKey,
+      jsonEncode(_maintenance.map((cost) => cost.toJson()).toList()),
     );
     await prefs.setBool(_proUnlockedKey, _proUnlocked);
   }
@@ -5707,6 +6911,7 @@ class _SettingsPageState extends State<SettingsPage> {
         }
       } else if (result is _DeleteCarAction) {
         _records.removeWhere(car.matchesRecord);
+        _maintenance.removeWhere((cost) => cost.carId == car.id);
         _cars.remove(car);
       }
     });
@@ -6030,6 +7235,7 @@ class _SettingsPageState extends State<SettingsPage> {
       'app': _strings.appTitle,
       'cars': _cars.map((car) => car.toJson()).toList(),
       'records': _records.map((record) => record.toJson()).toList(),
+      'maintenance': _maintenance.map((cost) => cost.toJson()).toList(),
       'media': media,
     };
   }
@@ -6126,6 +7332,7 @@ class _SettingsPageState extends State<SettingsPage> {
               .where((record) => record.carName.isNotEmpty)
               .toList()
             ..sort((a, b) => b.date.compareTo(a.date));
+      final maintenance = maintenanceCostsFromJsonList(payload['maintenance']);
       if (cars.isEmpty) {
         throw FormatException(_strings.backupMissingVehicles);
       }
@@ -6138,6 +7345,9 @@ class _SettingsPageState extends State<SettingsPage> {
         _records
           ..clear()
           ..addAll(records);
+        _maintenance
+          ..clear()
+          ..addAll(maintenance);
       });
       await _persistSettingsState();
       if (!mounted) {
@@ -6198,6 +7408,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _records
         ..clear()
         ..addAll(_sampleFuelRecords(DateTime.now()));
+      _maintenance
+        ..clear()
+        ..addAll(_sampleMaintenanceCosts(DateTime.now()));
       _proUnlocked = true;
     });
     await _persistSettingsState();
@@ -6222,6 +7435,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_carsKey);
     await prefs.remove(_recordsKey);
+    await prefs.remove(_maintenanceKey);
     await prefs.remove(_selectedCarKey);
     await prefs.remove(_setupCompleteKey);
     await prefs.remove(_proUnlockedKey);
@@ -6232,6 +7446,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _records
         ..clear()
         ..addAll(_sampleFuelRecords(DateTime.now()));
+      _maintenance
+        ..clear()
+        ..addAll(_sampleMaintenanceCosts(DateTime.now()));
       _proUnlocked = false;
     });
     await _persistSettingsState();
@@ -6372,6 +7589,44 @@ class _SettingsPageState extends State<SettingsPage> {
       totalAmount,
       totalDeductible,
     ]);
+    final reportNow = DateTime.now();
+    rows
+      ..add(<dynamic>[])
+      ..add(<dynamic>[
+        'maintenance',
+        'id',
+        'car_id',
+        'kind',
+        'recurrence',
+        'start_date',
+        'amount_yen',
+        'occurrences_this_year',
+        'year_amount_yen',
+        'expense_category',
+        'business_use_percent',
+        'memo',
+      ]);
+    for (final cost in _maintenance) {
+      final occurrences = maintenanceOccurrencesInPeriod(
+        cost,
+        SpendPeriod.year,
+        reportNow,
+      );
+      rows.add(<dynamic>[
+        'maintenance',
+        cost.id,
+        cost.carId,
+        cost.kind.name,
+        cost.recurrence.name,
+        '${cost.startDate.year}-${cost.startDate.month.toString().padLeft(2, '0')}-${cost.startDate.day.toString().padLeft(2, '0')}',
+        cost.amountYen,
+        occurrences,
+        cost.amountYen * occurrences,
+        cost.expenseCategory.csvValue,
+        cost.businessUsePercent,
+        cost.memo,
+      ]);
+    }
     final csv = const CsvEncoder(addBom: true).convert(rows);
     final documents = await _appDocumentsDirectory();
     final exportsDir = Directory(p.join(documents.path, 'exports'));
@@ -6454,6 +7709,8 @@ class _SettingsPageState extends State<SettingsPage> {
         'byVehicle': _strings.byVehicle,
         'byCategory': _strings.byCategory,
         'categoryShort': _strings.categoryShort,
+        'maintenance': _strings.maintenance,
+        'occurrences': _strings.recurrence,
         'fuelHistory': _strings.fuelHistory,
         'vehicle': _strings.vehicle,
         'records': _strings.recordCount,
@@ -6488,6 +7745,28 @@ class _SettingsPageState extends State<SettingsPage> {
             'totalCost': _formatYen(spend.grossYen),
             'deductibleAmountYen': spend.deductibleYen,
             'deductibleCost': _formatYen(spend.deductibleYen),
+          },
+      ],
+      'maintenance': [
+        for (final cost in _maintenance)
+          {
+            'name': cost.kind.label,
+            'carId': cost.carId,
+            'recurrence': cost.recurrence.label,
+            'occurrences': maintenanceOccurrencesInPeriod(
+              cost,
+              SpendPeriod.year,
+              DateTime(year, 6, 1),
+            ),
+            'eachAmount': _formatYen(cost.amountYen),
+            'periodAmount': _formatYen(
+              maintenanceAmountInPeriod(
+                cost,
+                SpendPeriod.year,
+                DateTime(year, 6, 1),
+              ),
+            ),
+            'memo': cost.memo,
           },
       ],
       'cars': [
