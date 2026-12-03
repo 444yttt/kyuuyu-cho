@@ -117,6 +117,64 @@ void main() {
     expect(monthSpends[2].grossYen, 0);
   });
 
+  test('each month split adds up to that month and the period', () {
+    final now = DateTime(2026, 12, 3);
+    final records = [
+      _record(
+        amountYen: 10000,
+        category: ExpenseCategory.business,
+        businessUsePercent: 100,
+      ),
+      _record(
+        amountYen: 8000,
+        category: ExpenseCategory.split,
+        businessUsePercent: 40,
+        date: DateTime(2026, 11, 21),
+      ),
+      _record(
+        amountYen: 6000,
+        category: ExpenseCategory.personal,
+        date: DateTime(2026, 10, 24),
+      ),
+      _record(
+        amountYen: 4500,
+        category: ExpenseCategory.personal,
+        date: DateTime(2026, 12, 1),
+        carName: '私用',
+      ),
+      _record(
+        amountYen: 7000,
+        category: ExpenseCategory.business,
+        businessUsePercent: 100,
+        date: DateTime(2026, 11, 27),
+        carName: '私用',
+      ),
+      _record(
+        amountYen: 900,
+        category: ExpenseCategory.personal,
+        date: DateTime(2025, 12, 1),
+      ),
+    ];
+
+    final year = monthCategoryTotalsOf(records, SpendPeriod.year, now);
+    expect(year, hasLength(12));
+    expect(year.fold<int>(0, (sum, month) => sum + month.totalYen), 35500);
+    expect(year[9].personalYen, 6000);
+    expect(year[9].totalYen, 6000);
+    expect(year[10].businessYen, 7000);
+    expect(year[10].splitYen, 8000);
+    expect(year[10].totalYen, 15000);
+    expect(year[11].personalYen, 4500);
+    expect(year[11].businessYen, 10000);
+    expect(year[11].splitYen, 0);
+    expect(year[11].totalYen, 14500);
+
+    final all = monthCategoryTotalsOf(records, SpendPeriod.all, now);
+    expect(all.first.year, 2025);
+    expect(all.first.personalYen, 900);
+    expect(all.fold<int>(0, (sum, month) => sum + month.totalYen), 36400);
+  });
+
   testWidgets('stats shows category totals that open the fills', (
     tester,
   ) async {
@@ -158,6 +216,11 @@ void main() {
         'businessUsePercent': percent,
       };
     }
+
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
     SharedPreferences.setMockInitialValues({
       'setup_complete': true,
@@ -222,7 +285,7 @@ void main() {
     );
     expect(
       find.descendant(of: stats, matching: find.text('¥7,500')),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.descendant(of: stats, matching: find.text('¥1,500')),
@@ -236,8 +299,22 @@ void main() {
       find.descendant(of: stats, matching: find.text('¥4,000')),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: stats, matching: find.textContaining('個人 ¥1,500')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: stats, matching: find.textContaining('経費 ¥2,000')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: stats, matching: find.textContaining('按分 ¥4,000')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.descendant(of: stats, matching: find.text('按分')));
+    await tester.tap(
+      find.descendant(of: stats, matching: find.text('按分')).first,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('この区分の記録はありません'), findsNothing);
@@ -245,4 +322,149 @@ void main() {
     expect(find.text('¥2,000'), findsWidgets);
     expect(find.textContaining('仕事用 / Prius'), findsWidgets);
   });
+
+  testWidgets('free edit keeps the stored category', (tester) async {
+    await _bootCategoryApp(
+      tester,
+      proUnlocked: false,
+      records: [
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 3000,
+          category: 'business',
+          percent: 100,
+        ),
+      ],
+    );
+
+    expect(find.textContaining('経費 100%'), findsOneWidget);
+    await tester.tap(find.textContaining('経費 100%'));
+    await tester.pumpAndSettle();
+    expect(find.text('経費区分'), findsNothing);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('経費 100%'), findsOneWidget);
+    expect(find.text('¥3,000'), findsWidgets);
+  });
+
+  testWidgets('editing a fill from the detail updates the totals', (
+    tester,
+  ) async {
+    await _bootCategoryApp(
+      tester,
+      proUnlocked: true,
+      records: [
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 4000,
+          category: 'split',
+          percent: 50,
+        ),
+        _storedRecord(
+          carId: 'car_work',
+          carName: '仕事用 / Prius',
+          amountYen: 1000,
+          category: 'personal',
+          percent: 0,
+        ),
+      ],
+    );
+
+    await tester.tap(find.byIcon(Icons.insert_chart_outlined));
+    await tester.pumpAndSettle();
+    final stats = find.byType(SummaryPage);
+    await tester.tap(
+      find.descendant(of: stats, matching: find.text('按分')).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('仕事用 / Prius'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('経費'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('この区分の記録はありません'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pumpAndSettle();
+    final updated = find.byType(SummaryPage);
+    expect(
+      find.descendant(of: updated, matching: find.text('¥4,000')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: updated, matching: find.text('¥0')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: updated, matching: find.textContaining('経費 ¥4,000')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: updated, matching: find.textContaining('按分 ¥')),
+      findsNothing,
+    );
+  });
+}
+
+Map<String, Object?> _storedRecord({
+  required String carId,
+  required String carName,
+  required int amountYen,
+  required String category,
+  required int percent,
+}) {
+  final now = DateTime.now();
+  return {
+    'carId': carId,
+    'carName': carName,
+    'date': DateTime(now.year, now.month, now.day).toIso8601String(),
+    'odometerKm': 12000,
+    'liters': 20,
+    'amountYen': amountYen,
+    'isFullTank': true,
+    'hasReceipt': false,
+    'memo': '',
+    'expenseCategory': category,
+    'businessUsePercent': percent,
+  };
+}
+
+Future<void> _bootCategoryApp(
+  WidgetTester tester, {
+  required bool proUnlocked,
+  required List<Map<String, Object?>> records,
+}) async {
+  const channel = MethodChannel('jp.ayato.kyuuyuCho/pdf_report');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'documentsDirectoryPath') {
+          return '/tmp';
+        }
+        return null;
+      });
+  addTearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+  });
+  tester.view.physicalSize = const Size(900, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  SharedPreferences.setMockInitialValues({
+    'setup_complete': true,
+    'selected_car': 'car_work',
+    'pro_unlocked': proUnlocked,
+    'language_preference': 'japanese',
+    'theme_preference': 'dark',
+    'unit_preference': 'metric',
+    'cars': jsonEncode([
+      {'id': 'car_work', 'name': '仕事用', 'model': 'Prius'},
+    ]),
+    'fuel_records': jsonEncode(records),
+  });
+  await tester.pumpWidget(const KyuuyuChoApp());
+  await tester.pumpAndSettle();
 }

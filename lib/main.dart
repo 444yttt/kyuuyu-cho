@@ -1346,6 +1346,92 @@ List<CategorySpend> categorySpendOf(Iterable<FuelRecord> records) {
   ];
 }
 
+Color categoryAccent(ExpenseCategory category) {
+  return switch (category) {
+    ExpenseCategory.personal => _muted,
+    ExpenseCategory.business => _blue,
+    ExpenseCategory.split => _goldAccent,
+  };
+}
+
+class MonthCategoryTotals {
+  const MonthCategoryTotals({
+    required this.year,
+    required this.month,
+    required this.personalYen,
+    required this.businessYen,
+    required this.splitYen,
+  });
+
+  final int year;
+  final int month;
+  final int personalYen;
+  final int businessYen;
+  final int splitYen;
+
+  int get totalYen => personalYen + businessYen + splitYen;
+
+  int yenFor(ExpenseCategory category) {
+    return switch (category) {
+      ExpenseCategory.personal => personalYen,
+      ExpenseCategory.business => businessYen,
+      ExpenseCategory.split => splitYen,
+    };
+  }
+}
+
+List<MonthCategoryTotals> monthCategoryTotalsOf(
+  Iterable<FuelRecord> records,
+  SpendPeriod period,
+  DateTime now,
+) {
+  final source = records
+      .where((record) => recordInSpendPeriod(record, period, now))
+      .toList();
+  MonthCategoryTotals bucket(int year, int month) {
+    var personal = 0;
+    var business = 0;
+    var split = 0;
+    for (final record in source) {
+      if (record.date.year != year || record.date.month != month) {
+        continue;
+      }
+      switch (record.expenseCategory) {
+        case ExpenseCategory.personal:
+          personal += record.amountYen;
+        case ExpenseCategory.business:
+          business += record.amountYen;
+        case ExpenseCategory.split:
+          split += record.amountYen;
+      }
+    }
+    return MonthCategoryTotals(
+      year: year,
+      month: month,
+      personalYen: personal,
+      businessYen: business,
+      splitYen: split,
+    );
+  }
+
+  return switch (period) {
+    SpendPeriod.month => [bucket(now.year, now.month)],
+    SpendPeriod.year => [
+      for (var month = 1; month <= 12; month += 1) bucket(now.year, month),
+    ],
+    SpendPeriod.all => () {
+      final keys =
+          <(int, int)>{
+            for (final record in source) (record.date.year, record.date.month),
+          }.toList()..sort((a, b) {
+            final byYear = a.$1.compareTo(b.$1);
+            return byYear != 0 ? byYear : a.$2.compareTo(b.$2);
+          });
+      return [for (final key in keys) bucket(key.$1, key.$2)];
+    }(),
+  };
+}
+
 class PdfReportService {
   static const _channel = MethodChannel('jp.ayato.kyuuyuCho/pdf_report');
 
@@ -3139,13 +3225,19 @@ class _ExpenseBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = record.categoryBadgeLabel;
     final personal = record.expenseCategory == ExpenseCategory.personal;
-    final color = personal ? _muted : _blue;
+    final color = categoryAccent(record.expenseCategory);
+    final foreground = personal ? _ink : color;
+    final icon = switch (record.expenseCategory) {
+      ExpenseCategory.personal => Icons.person_outline,
+      ExpenseCategory.business => Icons.work_outline,
+      ExpenseCategory.split => Icons.pie_chart_outline,
+    };
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: color.withValues(alpha: personal ? 0.1 : 0.16),
+        color: personal ? _panelSoft : color.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(_radiusPill),
         border: Border.all(
-          color: color.withValues(alpha: personal ? 0.28 : 0.32),
+          color: personal ? _muted : color.withValues(alpha: 0.7),
         ),
       ),
       child: Padding(
@@ -3156,16 +3248,12 @@ class _ExpenseBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              personal ? Icons.person_outline : Icons.work_outline,
-              color: color,
-              size: 14,
-            ),
+            Icon(icon, color: foreground, size: 14),
             const SizedBox(width: _space4),
             Text(
               text,
               style: TextStyle(
-                color: color,
+                color: foreground,
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
@@ -3285,8 +3373,8 @@ class _ReceiptTile extends StatelessWidget {
                     record.categoryBadgeLabel,
                     style: TextStyle(
                       color: record.expenseCategory == ExpenseCategory.personal
-                          ? _muted
-                          : _blue,
+                          ? _ink
+                          : categoryAccent(record.expenseCategory),
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
                     ),
@@ -3908,19 +3996,10 @@ class _SummaryPageState extends State<SummaryPage> {
         .length;
     final spends = categorySpendOf(periodRecords);
     final periodLabel = _strings.periodLabel(_period, now);
-    final yearlyRecords = widget.records
-        .where((record) => recordInSpendPeriod(record, SpendPeriod.year, now))
-        .toList();
-    final monthlyTotals = <int, int>{
-      for (var month = 1; month <= 12; month += 1) month: 0,
-    };
-    for (final record in yearlyRecords) {
-      monthlyTotals[record.date.month] =
-          (monthlyTotals[record.date.month] ?? 0) + record.amountYen;
-    }
-    final maxMonthly = monthlyTotals.values.fold<int>(
+    final months = monthCategoryTotalsOf(widget.records, _period, now);
+    final maxMonthly = months.fold<int>(
       1,
-      (max, value) => value > max ? value : max,
+      (max, month) => month.totalYen > max ? month.totalYen : max,
     );
 
     return Scaffold(
@@ -3993,7 +4072,7 @@ class _SummaryPageState extends State<SummaryPage> {
                   vehicleName: car.name,
                 ),
               ),
-            if (_period == SpendPeriod.year) ...[
+            if (months.isNotEmpty) ...[
               const SizedBox(height: _sectionGap),
               _SettingsSectionTitle(_strings.monthlyFuelCost),
               Container(
@@ -4004,11 +4083,13 @@ class _SummaryPageState extends State<SummaryPage> {
                 ),
                 child: Column(
                   children: [
-                    for (final entry in monthlyTotals.entries)
-                      _MonthBar(
-                        month: entry.key,
-                        amount: entry.value,
-                        ratio: entry.value / maxMonthly,
+                    const _CategoryLegend(),
+                    const SizedBox(height: _tileGap),
+                    for (final month in months)
+                      _MonthCategoryBar(
+                        label: _monthSpendLabel(month, _period, now),
+                        totals: month,
+                        maxTotal: maxMonthly,
                       ),
                   ],
                 ),
@@ -4090,50 +4171,141 @@ class _MetricRow extends StatelessWidget {
   }
 }
 
-class _MonthBar extends StatelessWidget {
-  const _MonthBar({
-    required this.month,
-    required this.amount,
-    required this.ratio,
-  });
+String _monthSpendLabel(
+  MonthCategoryTotals month,
+  SpendPeriod period,
+  DateTime now,
+) {
+  if (period == SpendPeriod.all && month.year != now.year) {
+    return _strings.isJapanese
+        ? '${month.year}年${month.month}月'
+        : '${month.year}/${month.month}';
+  }
+  return _formatMonthLabel(month.month);
+}
 
-  final int month;
-  final int amount;
-  final double ratio;
+class _CategoryLegend extends StatelessWidget {
+  const _CategoryLegend();
 
   @override
   Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        for (final category in ExpenseCategory.values)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: categoryAccent(category),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                category.label,
+                style: TextStyle(
+                  color: _muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _MonthCategoryBar extends StatelessWidget {
+  const _MonthCategoryBar({
+    required this.label,
+    required this.totals,
+    required this.maxTotal,
+  });
+
+  final String label;
+  final MonthCategoryTotals totals;
+  final int maxTotal;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = totals.totalYen;
+    final scale = maxTotal <= 0 ? 1 : maxTotal;
+    final remainder = scale - total;
     return Padding(
       padding: const EdgeInsets.only(bottom: _tileGap),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 34,
-            child: Text(
-              _formatMonthLabel(month),
-              style: TextStyle(color: _muted),
-            ),
-          ),
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(_radiusPill),
-              child: LinearProgressIndicator(
-                value: ratio.clamp(0, 1),
-                minHeight: 8,
-                backgroundColor: _line,
-                valueColor: AlwaysStoppedAnimation<Color>(_blue),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
               ),
+              Text(
+                _formatYen(total),
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(_radiusPill),
+            child: SizedBox(
+              height: 10,
+              width: double.infinity,
+              child: total <= 0
+                  ? ColoredBox(color: _line)
+                  : Row(
+                      children: [
+                        for (final category in ExpenseCategory.values)
+                          if (totals.yenFor(category) > 0)
+                            Expanded(
+                              flex: totals.yenFor(category),
+                              child: ColoredBox(
+                                color: categoryAccent(category),
+                              ),
+                            ),
+                        if (remainder > 0)
+                          Expanded(
+                            flex: remainder,
+                            child: ColoredBox(color: _line),
+                          ),
+                      ],
+                    ),
             ),
           ),
-          const SizedBox(width: _tileGap),
-          SizedBox(
-            width: 76,
-            child: Text(
-              _formatYen(amount),
-              textAlign: TextAlign.right,
-              style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+          if (total > 0) ...[
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 2,
+              children: [
+                for (final category in ExpenseCategory.values)
+                  if (totals.yenFor(category) > 0)
+                    Text(
+                      '${category.label} ${_formatYen(totals.yenFor(category))}',
+                      style: TextStyle(
+                        color: categoryAccent(category),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+              ],
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -7664,10 +7836,10 @@ class _AddRecordSheetState extends State<_AddRecordSheet> {
         memo: _memoController.text.trim(),
         expenseCategory: widget.proUnlocked
             ? _expenseCategory
-            : ExpenseCategory.personal,
+            : widget.initialRecord?.expenseCategory ?? ExpenseCategory.personal,
         businessUsePercent: widget.proUnlocked
             ? _effectiveBusinessUsePercent
-            : 0,
+            : widget.initialRecord?.businessUsePercent ?? 0,
       ),
     );
   }
