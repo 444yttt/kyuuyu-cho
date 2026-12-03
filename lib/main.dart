@@ -380,7 +380,13 @@ class _AppStrings {
       ? '燃費を計算できる記録がありません'
       : 'No records can calculate efficiency yet';
   String get summary => isJapanese ? '集計' : 'Stats';
-  String get monthlyFuelCost => isJapanese ? '月別ガソリン代' : 'Monthly fuel cost';
+  String get monthlyFuelCost => isJapanese ? '月別の費用' : 'Monthly cost';
+  String get endDate => isJapanese ? '終了日' : 'End date';
+  String get noEndDate => isJapanese ? 'なし（今年末まで）' : 'None (through this year)';
+  String get clearEndDate => isJapanese ? '終了日を消す' : 'Clear end date';
+  String get openEndedRule => isJapanese
+      ? '終了日がない繰り返しは、今年の12月31日まで数えます。翌年も入れるときは終了日を指定してください。'
+      : 'Repeating costs without an end date are counted through December 31 of this year. Set an end date to include a later year.';
   String get byVehicle => isJapanese ? '車両別' : 'By vehicle';
   String get recordCount => isJapanese ? '記録件数' : 'Records';
   String get totalCost => isJapanese ? '総額' : 'Total';
@@ -1391,6 +1397,8 @@ class MonthCategoryTotals {
     required this.personalYen,
     required this.businessYen,
     required this.splitYen,
+    this.maintenanceYen = 0,
+    this.maintenanceByKind = const {},
   });
 
   final int year;
@@ -1398,8 +1406,12 @@ class MonthCategoryTotals {
   final int personalYen;
   final int businessYen;
   final int splitYen;
+  final int maintenanceYen;
+  final Map<MaintenanceKind, int> maintenanceByKind;
 
-  int get totalYen => personalYen + businessYen + splitYen;
+  int get fuelYen => personalYen + businessYen + splitYen;
+
+  int get totalYen => fuelYen + maintenanceYen;
 
   int yenFor(ExpenseCategory category) {
     return switch (category) {
@@ -1413,11 +1425,13 @@ class MonthCategoryTotals {
 List<MonthCategoryTotals> monthCategoryTotalsOf(
   Iterable<FuelRecord> records,
   SpendPeriod period,
-  DateTime now,
-) {
+  DateTime now, {
+  Iterable<MaintenanceCost> maintenance = const [],
+}) {
   final source = records
       .where((record) => recordInSpendPeriod(record, period, now))
       .toList();
+  final costs = maintenance.toList();
   MonthCategoryTotals bucket(int year, int month) {
     var personal = 0;
     var business = 0;
@@ -1435,12 +1449,36 @@ List<MonthCategoryTotals> monthCategoryTotalsOf(
           split += record.amountYen;
       }
     }
+    final byKind = <MaintenanceKind, int>{};
+    var maintenanceYen = 0;
+    final monthStart = DateTime(year, month, 1);
+    final monthEnd = DateTime(year, month + 1, 1);
+    for (final cost in costs) {
+      if (period == SpendPeriod.all &&
+          cost.endDate == null &&
+          !monthStart.isBefore(DateTime(now.year + 1, 1, 1))) {
+        continue;
+      }
+      final occurrences = maintenanceOccurrenceCount(
+        cost,
+        monthStart,
+        monthEnd,
+      );
+      if (occurrences == 0) {
+        continue;
+      }
+      final amount = cost.amountYen * occurrences;
+      byKind[cost.kind] = (byKind[cost.kind] ?? 0) + amount;
+      maintenanceYen += amount;
+    }
     return MonthCategoryTotals(
       year: year,
       month: month,
       personalYen: personal,
       businessYen: business,
       splitYen: split,
+      maintenanceYen: maintenanceYen,
+      maintenanceByKind: byKind,
     );
   }
 
@@ -1450,14 +1488,43 @@ List<MonthCategoryTotals> monthCategoryTotalsOf(
       for (var month = 1; month <= 12; month += 1) bucket(now.year, month),
     ],
     SpendPeriod.all => () {
-      final keys =
-          <(int, int)>{
-            for (final record in source) (record.date.year, record.date.month),
-          }.toList()..sort((a, b) {
-            final byYear = a.$1.compareTo(b.$1);
-            return byYear != 0 ? byYear : a.$2.compareTo(b.$2);
-          });
-      return [for (final key in keys) bucket(key.$1, key.$2)];
+      final keys = <(int, int)>{
+        for (final record in source) (record.date.year, record.date.month),
+      };
+      for (final cost in costs) {
+        var cursor = DateTime(cost.startDate.year, cost.startDate.month, 1);
+        final limit = maintenanceOccurrencesInPeriod(
+          cost,
+          SpendPeriod.all,
+          now,
+        );
+        if (limit == 0) {
+          continue;
+        }
+        for (var index = 0; index < 600; index += 1) {
+          final monthEnd = DateTime(cursor.year, cursor.month + 1, 1);
+          if (maintenanceOccurrenceCount(cost, cursor, monthEnd) > 0) {
+            keys.add((cursor.year, cursor.month));
+          }
+          cursor = monthEnd;
+          if (!cursor.isBefore(maintenancePeriodEnd(SpendPeriod.all, now)) &&
+              (cost.endDate == null ||
+                  !cursor.isBefore(
+                    DateTime(cost.endDate!.year, cost.endDate!.month + 1, 1),
+                  ))) {
+            break;
+          }
+        }
+      }
+      final ordered = keys.toList()
+        ..sort((a, b) {
+          final byYear = a.$1.compareTo(b.$1);
+          return byYear != 0 ? byYear : a.$2.compareTo(b.$2);
+        });
+      return [
+        for (final key in ordered)
+          if (bucket(key.$1, key.$2).totalYen > 0) bucket(key.$1, key.$2),
+      ];
     }(),
   };
 }
@@ -1520,6 +1587,7 @@ class MaintenanceCost {
     required this.amountYen,
     required this.startDate,
     this.recurrence = CostRecurrence.once,
+    this.endDate,
     this.memo = '',
     this.expenseCategory = ExpenseCategory.personal,
     this.businessUsePercent = 0,
@@ -1531,6 +1599,7 @@ class MaintenanceCost {
   final int amountYen;
   final DateTime startDate;
   final CostRecurrence recurrence;
+  final DateTime? endDate;
   final String memo;
   final ExpenseCategory expenseCategory;
   final int businessUsePercent;
@@ -1547,6 +1616,7 @@ class MaintenanceCost {
       'amountYen': amountYen,
       'startDate': startDate.toIso8601String(),
       'recurrence': recurrence.name,
+      'endDate': endDate?.toIso8601String(),
       'memo': memo,
       'expenseCategory': expenseCategory.name,
       'businessUsePercent': businessUsePercent,
@@ -1571,6 +1641,7 @@ class MaintenanceCost {
           DateTime.tryParse(json['startDate'] as String? ?? '') ??
           DateTime.now(),
       recurrence: CostRecurrence.fromJson(json['recurrence']),
+      endDate: DateTime.tryParse(json['endDate'] as String? ?? ''),
       memo: json['memo'] as String? ?? '',
       expenseCategory: expenseCategory,
       businessUsePercent: percent.clamp(0, 100).toInt(),
@@ -1625,13 +1696,27 @@ int maintenanceOccurrenceCount(
     cost.startDate.day,
   );
   final start = DateTime(periodStart.year, periodStart.month, periodStart.day);
-  final end = DateTime(
+  var end = DateTime(
     periodEndExclusive.year,
     periodEndExclusive.month,
     periodEndExclusive.day,
   );
   if (!end.isAfter(start)) {
     return 0;
+  }
+  final itemEnd = cost.endDate;
+  if (itemEnd != null) {
+    final itemExclusive = DateTime(
+      itemEnd.year,
+      itemEnd.month,
+      itemEnd.day,
+    ).add(const Duration(days: 1));
+    if (!itemExclusive.isAfter(start)) {
+      return 0;
+    }
+    if (itemExclusive.isBefore(end)) {
+      end = itemExclusive;
+    }
   }
   var count = 0;
   switch (cost.recurrence) {
@@ -1675,11 +1760,19 @@ int maintenanceOccurrencesInPeriod(
   SpendPeriod period,
   DateTime now,
 ) {
-  return maintenanceOccurrenceCount(
-    cost,
-    maintenancePeriodStart(period, now),
-    maintenancePeriodEnd(period, now),
-  );
+  final start = maintenancePeriodStart(period, now);
+  var end = maintenancePeriodEnd(period, now);
+  if (period == SpendPeriod.all && cost.endDate != null) {
+    final itemExclusive = DateTime(
+      cost.endDate!.year,
+      cost.endDate!.month,
+      cost.endDate!.day,
+    ).add(const Duration(days: 1));
+    if (itemExclusive.isAfter(end)) {
+      end = itemExclusive;
+    }
+  }
+  return maintenanceOccurrenceCount(cost, start, end);
 }
 
 int maintenanceAmountInPeriod(
@@ -2265,6 +2358,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
                                 : selectedTopIndex,
                             onPageChanged: _changeTopVehiclePage,
                             onCarTap: _pickTopCar,
+                            onEditCar: _editCarById,
                             onEfficiencyTap: _showEfficiencyPage,
                           ),
                         ),
@@ -2282,6 +2376,20 @@ class _FuelHomePageState extends State<FuelHomePage> {
                               receiptCount: visibleRecords
                                   .where((r) => r.hasReceipt)
                                   .length,
+                              onMonthTap: () => _openCostItems(
+                                title: _strings.thisMonth,
+                                period: SpendPeriod.month,
+                                carId: topView.key,
+                                vehicleName: topView.name,
+                              ),
+                              onYearTap: () => _openCostItems(
+                                title: _strings.thisYear,
+                                period: SpendPeriod.year,
+                                carId: topView.key,
+                                vehicleName: topView.name,
+                              ),
+                              onReceiptTap: () =>
+                                  _openReceipts(carId: topView.key),
                             ),
                           ),
                         ),
@@ -2507,6 +2615,106 @@ class _FuelHomePageState extends State<FuelHomePage> {
     return result;
   }
 
+  Future<void> _openCostItems({
+    required String title,
+    required SpendPeriod period,
+    String? carId,
+    String? vehicleName,
+    bool fuelOnly = false,
+    bool receiptsOnly = false,
+  }) {
+    final now = DateTime.now();
+    final fuel = _records.where((record) {
+      final carMatches = carId == null || record.carId == carId;
+      final inPeriod = recordInSpendPeriod(record, period, now);
+      final receiptMatches = !receiptsOnly || record.hasReceipt;
+      return carMatches && inPeriod && receiptMatches;
+    }).toList()..sort((a, b) => b.date.compareTo(a.date));
+    final costs = fuelOnly || receiptsOnly
+        ? const <MaintenanceCost>[]
+        : _maintenance.where((cost) {
+            final carMatches = carId == null || cost.carId == carId;
+            return carMatches &&
+                maintenanceOccurrencesInPeriod(cost, period, now) > 0;
+          }).toList();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CostItemsPage(
+          title: title,
+          subtitle: vehicleName == null
+              ? _strings.periodLabel(period, now)
+              : '$vehicleName · ${_strings.periodLabel(period, now)}',
+          fuel: fuel,
+          costs: costs,
+          period: period,
+          now: now,
+          carName: (id) {
+            final matches = _cars.where((car) => car.id == id);
+            return matches.isEmpty ? id : matches.first.name;
+          },
+          onEditFuel: _editStoredRecord,
+          onEditCost: (existing) => _editMaintenance(existing: existing),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openReceipts({String? carId}) {
+    final records = _records
+        .where(
+          (record) =>
+              record.hasReceipt && (carId == null || record.carId == carId),
+        )
+        .toList();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) =>
+            ReceiptListPage(records: records, onEdit: _editStoredRecord),
+      ),
+    );
+  }
+
+  Future<void> _editCarById(String carId) async {
+    final matches = _cars.where((item) => item.id == carId);
+    if (matches.isEmpty) {
+      return;
+    }
+    final current = matches.first;
+    final result = await showModalBottomSheet<Object>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: _luxuryBlack,
+      builder: (context) => _CarEditorSheet(
+        title: _strings.editVehicle,
+        actionLabel: _strings.saveAction,
+        initialCar: current,
+        existingCars: _cars,
+      ),
+    );
+    if (result is! CarProfile) {
+      return;
+    }
+    setState(() {
+      final index = _cars.indexWhere((item) => item.id == result.id);
+      if (index >= 0) {
+        _cars[index] = result;
+      }
+      for (
+        var recordIndex = 0;
+        recordIndex < _records.length;
+        recordIndex += 1
+      ) {
+        if (_records[recordIndex].carId == result.id) {
+          _records[recordIndex] = _records[recordIndex].copyWith(
+            carName: result.displayName,
+          );
+        }
+      }
+    });
+    await _saveStoredData();
+  }
+
   Future<Object?> _editMaintenance({
     MaintenanceCost? existing,
     String? carId,
@@ -2588,7 +2796,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
           periodLabel: periodLabel,
           vehicleName: vehicleName,
           records: spend.records,
-          onEditRecord: _proUnlocked ? _editStoredRecord : null,
+          onEditRecord: _editStoredRecord,
         ),
       ),
     );
@@ -2699,7 +2907,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
           records: _records,
           cars: _cars,
           maintenance: _maintenance,
-          onEditRecord: _proUnlocked ? _editStoredRecord : null,
+          onEditRecord: _editStoredRecord,
           onEditMaintenance: _editMaintenance,
         ),
       ),
@@ -2714,6 +2922,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
           vehicleName: vehicle.name,
           vehicleModel: vehicle.model,
           records: vehicle.records,
+          onEditRecord: _editStoredRecord,
         ),
       ),
     );
@@ -3103,6 +3312,7 @@ class _VehicleHeader extends StatelessWidget {
     required this.selectedIndex,
     required this.onPageChanged,
     required this.onCarTap,
+    required this.onEditCar,
     required this.onEfficiencyTap,
   });
 
@@ -3111,6 +3321,7 @@ class _VehicleHeader extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onPageChanged;
   final VoidCallback onCarTap;
+  final ValueChanged<String> onEditCar;
   final ValueChanged<_TopVehicleView> onEfficiencyTap;
 
   @override
@@ -3146,6 +3357,7 @@ class _VehicleHeader extends StatelessWidget {
                     lifetimeLiters: page.lifetimeLiters,
                     efficiencyTrend: page.efficiencyTrend,
                     onCarTap: onCarTap,
+                    onEditCar: () => onEditCar(page.vehicle.key),
                     onEfficiencyTap: () => onEfficiencyTap(page.vehicle),
                   ),
                 );
@@ -3174,6 +3386,7 @@ class _VehicleHeaderPanel extends StatelessWidget {
     required this.lifetimeLiters,
     required this.efficiencyTrend,
     required this.onCarTap,
+    required this.onEditCar,
     required this.onEfficiencyTap,
   });
 
@@ -3184,6 +3397,7 @@ class _VehicleHeaderPanel extends StatelessWidget {
   final double lifetimeLiters;
   final _EfficiencyTrend? efficiencyTrend;
   final VoidCallback onCarTap;
+  final VoidCallback onEditCar;
   final VoidCallback onEfficiencyTap;
 
   @override
@@ -3207,30 +3421,40 @@ class _VehicleHeaderPanel extends StatelessWidget {
           ),
           const SizedBox(height: 18),
         ],
-        InkWell(
-          onTap: onCarTap,
-          borderRadius: BorderRadius.circular(_radiusSm),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: _tileGap,
-              vertical: _space8,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  vehicle.name,
-                  style: TextStyle(
-                    color: _ink,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            InkWell(
+              onTap: onCarTap,
+              borderRadius: BorderRadius.circular(_radiusSm),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _tileGap,
+                  vertical: _space8,
                 ),
-                const SizedBox(width: _space4),
-                Icon(Icons.keyboard_arrow_down, color: _muted, size: 20),
-              ],
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      vehicle.name,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: _space4),
+                    Icon(Icons.keyboard_arrow_down, color: _muted, size: 20),
+                  ],
+                ),
+              ),
             ),
-          ),
+            IconButton(
+              onPressed: onEditCar,
+              icon: Icon(Icons.edit_outlined, color: _muted, size: 18),
+              tooltip: _strings.editVehicle,
+            ),
+          ],
         ),
         if (vehicle.model.isNotEmpty) ...[
           const SizedBox(height: _space4),
@@ -3449,11 +3673,17 @@ class _StatusGrid extends StatelessWidget {
     required this.monthlyTotal,
     required this.yearlyTotal,
     required this.receiptCount,
+    this.onMonthTap,
+    this.onYearTap,
+    this.onReceiptTap,
   });
 
   final int monthlyTotal;
   final int yearlyTotal;
   final int receiptCount;
+  final VoidCallback? onMonthTap;
+  final VoidCallback? onYearTap;
+  final VoidCallback? onReceiptTap;
 
   @override
   Widget build(BuildContext context) {
@@ -3475,6 +3705,7 @@ class _StatusGrid extends StatelessWidget {
                       icon: Icons.payments_outlined,
                       label: _strings.thisMonth,
                       value: _formatYen(monthlyTotal),
+                      onTap: onMonthTap,
                     ),
                   ),
                 ),
@@ -3486,6 +3717,7 @@ class _StatusGrid extends StatelessWidget {
                       icon: Icons.calendar_today_outlined,
                       label: _strings.thisYear,
                       value: _formatYen(yearlyTotal),
+                      onTap: onYearTap,
                     ),
                   ),
                 ),
@@ -3497,6 +3729,7 @@ class _StatusGrid extends StatelessWidget {
                       icon: Icons.document_scanner_outlined,
                       label: _strings.receipts,
                       value: _strings.receiptCount(receiptCount),
+                      onTap: onReceiptTap,
                     ),
                   ),
                 ),
@@ -3514,67 +3747,77 @@ class _StatusPanel extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: _panel,
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(_radiusSm),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: _blue, size: 22),
-          const Spacer(),
-          Text(label, style: TextStyle(color: _muted, fontSize: 12)),
-          const SizedBox(height: _space4),
-          SizedBox(
-            width: double.infinity,
-            height: 24,
-            child: ClipRect(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                reverseDuration: const Duration(milliseconds: 160),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                layoutBuilder: (currentChild, previousChildren) {
-                  return Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previousChildren, ?currentChild],
-                  );
-                },
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(opacity: animation, child: child);
-                },
-                child: Align(
-                  key: ValueKey(value),
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: _ink,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: _blue, size: 22),
+              const Spacer(),
+              Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+              const SizedBox(height: _space4),
+              SizedBox(
+                width: double.infinity,
+                height: 24,
+                child: ClipRect(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    reverseDuration: const Duration(milliseconds: 160),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    layoutBuilder: (currentChild, previousChildren) {
+                      return Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [...previousChildren, ?currentChild],
+                      );
+                    },
+                    transitionBuilder: (child, animation) {
+                      return FadeTransition(opacity: animation, child: child);
+                    },
+                    child: Align(
+                      key: ValueKey(value),
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: _ink,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -3723,15 +3966,50 @@ class _ExpenseBadge extends StatelessWidget {
   }
 }
 
-class ReceiptListPage extends StatelessWidget {
-  const ReceiptListPage({super.key, required this.records});
+class ReceiptListPage extends StatefulWidget {
+  const ReceiptListPage({super.key, required this.records, this.onEdit});
 
   final List<FuelRecord> records;
+  final Future<Object?> Function(FuelRecord record)? onEdit;
+
+  @override
+  State<ReceiptListPage> createState() => _ReceiptListPageState();
+}
+
+class _ReceiptListPageState extends State<ReceiptListPage> {
+  late final List<FuelRecord> _records = List.of(widget.records);
+
+  Future<void> _edit(FuelRecord record) async {
+    final onEdit = widget.onEdit;
+    if (onEdit == null) {
+      return;
+    }
+    final result = await onEdit(record);
+    if (!mounted || result == null) {
+      return;
+    }
+    setState(() {
+      final index = _records.indexOf(record);
+      if (index < 0) {
+        return;
+      }
+      if (result is FuelRecord) {
+        if (result.hasReceipt) {
+          _records[index] = result;
+        } else {
+          _records.removeAt(index);
+        }
+      } else if (result is _DeleteRecordAction) {
+        _records.removeAt(index);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final receiptRecords = records.where((record) => record.hasReceipt).toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final receiptRecords =
+        _records.where((record) => record.hasReceipt).toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
 
     return Scaffold(
       backgroundColor: _luxuryBlack,
@@ -3766,7 +4044,10 @@ class ReceiptListPage extends StatelessWidget {
                 separatorBuilder: (_, _) => const SizedBox(height: _tileGap),
                 itemBuilder: (context, index) {
                   final record = receiptRecords[index];
-                  return _ReceiptTile(record: record);
+                  return _ReceiptTile(
+                    record: record,
+                    onEdit: widget.onEdit == null ? null : () => _edit(record),
+                  );
                 },
               ),
       ),
@@ -3775,9 +4056,10 @@ class ReceiptListPage extends StatelessWidget {
 }
 
 class _ReceiptTile extends StatelessWidget {
-  const _ReceiptTile({required this.record});
+  const _ReceiptTile({required this.record, this.onEdit});
 
   final FuelRecord record;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -3787,7 +4069,8 @@ class _ReceiptTile extends StatelessWidget {
     return InkWell(
       onTap: () => Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (context) => ReceiptDetailPage(record: record),
+          builder: (context) =>
+              ReceiptDetailPage(record: record, onEdit: onEdit),
         ),
       ),
       borderRadius: BorderRadius.circular(_radiusSm),
@@ -3849,9 +4132,10 @@ class _ReceiptTile extends StatelessWidget {
 }
 
 class ReceiptDetailPage extends StatelessWidget {
-  const ReceiptDetailPage({super.key, required this.record});
+  const ReceiptDetailPage({super.key, required this.record, this.onEdit});
 
   final FuelRecord record;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -3947,6 +4231,13 @@ class ReceiptDetailPage extends StatelessWidget {
                 ],
               ),
             ),
+            if (onEdit != null) ...[
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: onEdit,
+                child: Text(_strings.editFuelRecord),
+              ),
+            ],
           ],
         ),
       ),
@@ -3990,23 +4281,97 @@ class _ReceiptDetailRow extends StatelessWidget {
   }
 }
 
-class FuelEfficiencyPage extends StatelessWidget {
+class FuelEfficiencyPage extends StatefulWidget {
   const FuelEfficiencyPage({
     super.key,
     required this.vehicleName,
     required this.vehicleModel,
     required this.records,
+    this.onEditRecord,
   });
 
   final String vehicleName;
   final String vehicleModel;
   final List<FuelRecord> records;
+  final Future<Object?> Function(FuelRecord record)? onEditRecord;
+
+  @override
+  State<FuelEfficiencyPage> createState() => _FuelEfficiencyPageState();
+}
+
+class _FuelEfficiencyPageState extends State<FuelEfficiencyPage> {
+  late final List<FuelRecord> _records = List.of(widget.records);
+
+  Future<void> _openRecords(List<FuelRecord> records) async {
+    final unique = <FuelRecord>[];
+    for (final record in records) {
+      if (!_records.contains(record) &&
+          !unique.any((item) => identical(item, record))) {
+        continue;
+      }
+      if (!unique.any((item) => identical(item, record))) {
+        unique.add(record);
+      }
+    }
+    if (unique.isEmpty) {
+      return;
+    }
+    if (unique.length == 1 && widget.onEditRecord != null) {
+      final result = await widget.onEditRecord!(unique.first);
+      if (!mounted || result is! FuelRecord) {
+        if (result is _DeleteRecordAction && mounted) {
+          setState(() => _records.remove(unique.first));
+        }
+        return;
+      }
+      setState(() {
+        final index = _records.indexOf(unique.first);
+        if (index >= 0) {
+          _records[index] = result;
+        }
+      });
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CostItemsPage(
+          title: _strings.fuelEfficiency,
+          subtitle: widget.vehicleName,
+          fuel: unique,
+          costs: const [],
+          period: SpendPeriod.all,
+          now: DateTime.now(),
+          carName: (_) => widget.vehicleName,
+          onEditFuel: widget.onEditRecord == null
+              ? null
+              : (record) async {
+                  final result = await widget.onEditRecord!(record);
+                  if (result is FuelRecord && mounted) {
+                    setState(() {
+                      final index = _records.indexOf(record);
+                      if (index >= 0) {
+                        _records[index] = result;
+                      }
+                    });
+                  } else if (result is _DeleteRecordAction && mounted) {
+                    setState(() => _records.remove(record));
+                  }
+                  return result;
+                },
+          onEditCost: null,
+        ),
+      ),
+    );
+    if (mounted) {
+      setState(() {});
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final points = _efficiencyPoints(records);
+    final points = _efficiencyPoints(_records);
     final latest = points.isEmpty ? null : points.last;
-    final average = _averageEfficiency(records);
+    final average = _averageEfficiency(_records);
     final best = points.fold<_EfficiencyPoint?>(
       null,
       (best, point) => best == null || point.value > best.value ? point : best,
@@ -4037,16 +4402,19 @@ class FuelEfficiencyPage extends StatelessWidget {
           ),
           children: [
             Text(
-              vehicleName,
+              widget.vehicleName,
               style: TextStyle(
                 color: _ink,
                 fontSize: 28,
                 fontWeight: FontWeight.w900,
               ),
             ),
-            if (vehicleModel.isNotEmpty) ...[
+            if (widget.vehicleModel.isNotEmpty) ...[
               const SizedBox(height: _space4),
-              Text(vehicleModel, style: TextStyle(color: _muted, fontSize: 14)),
+              Text(
+                widget.vehicleModel,
+                style: TextStyle(color: _muted, fontSize: 14),
+              ),
             ],
             const SizedBox(height: 18),
             Row(
@@ -4058,6 +4426,14 @@ class FuelEfficiencyPage extends StatelessWidget {
                         ? '--'
                         : _formatEfficiencyValue(average),
                     unit: _efficiencyUnit,
+                    onTap: points.isEmpty
+                        ? null
+                        : () => _openRecords([
+                            for (final point in points) ...[
+                              point.previous,
+                              point.record,
+                            ],
+                          ]),
                   ),
                 ),
                 const SizedBox(width: _tileGap),
@@ -4068,6 +4444,9 @@ class FuelEfficiencyPage extends StatelessWidget {
                         ? '--'
                         : _formatEfficiencyValue(latest.value),
                     unit: _efficiencyUnit,
+                    onTap: latest == null
+                        ? null
+                        : () => _openRecords([latest.previous, latest.record]),
                   ),
                 ),
                 const SizedBox(width: _tileGap),
@@ -4078,6 +4457,9 @@ class FuelEfficiencyPage extends StatelessWidget {
                         ? '--'
                         : _formatEfficiencyValue(best.value),
                     unit: _efficiencyUnit,
+                    onTap: best == null
+                        ? null
+                        : () => _openRecords([best.previous, best.record]),
                   ),
                 ),
               ],
@@ -4156,7 +4538,10 @@ class FuelEfficiencyPage extends StatelessWidget {
               )
             else
               for (final point in recentPoints) ...[
-                _EfficiencyPointTile(point: point),
+                _EfficiencyPointTile(
+                  point: point,
+                  onTap: () => _openRecords([point.previous, point.record]),
+                ),
                 const SizedBox(height: _tileGap),
               ],
           ],
@@ -4171,47 +4556,60 @@ class _EfficiencyStatTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.unit,
+    this.onTap,
   });
 
   final String label;
   final String value;
   final String unit;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: _panel,
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(_radiusSm),
-        border: Border.all(color: _line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(color: _muted, fontSize: 12)),
-          const SizedBox(height: _space8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: RichText(
-              maxLines: 1,
-              text: TextSpan(
-                style: TextStyle(color: _ink),
-                children: [
-                  TextSpan(
-                    text: value,
-                    style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900),
-                  ),
-                  TextSpan(
-                    text: ' $unit',
-                    style: TextStyle(color: _muted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
+            border: Border.all(color: _line),
           ),
-        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(color: _muted, fontSize: 12)),
+              const SizedBox(height: _space8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: RichText(
+                  maxLines: 1,
+                  text: TextSpan(
+                    style: TextStyle(color: _ink),
+                    children: [
+                      TextSpan(
+                        text: value,
+                        style: TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      TextSpan(
+                        text: ' $unit',
+                        style: TextStyle(color: _muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -4321,70 +4719,79 @@ class _EfficiencyChartPainter extends CustomPainter {
 }
 
 class _EfficiencyPointTile extends StatelessWidget {
-  const _EfficiencyPointTile({required this.point});
+  const _EfficiencyPointTile({required this.point, this.onTap});
 
   final _EfficiencyPoint point;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final distance = point.record.odometerKm - point.previous.odometerKm;
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: _panel,
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(_radiusSm),
-        border: Border.all(color: _line),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: (point.isFullTankMethod ? _blue : _muted).withValues(
-                alpha: 0.12,
-              ),
-              borderRadius: BorderRadius.circular(21),
-            ),
-            child: Icon(
-              point.isFullTankMethod
-                  ? Icons.local_gas_station
-                  : Icons.speed_outlined,
-              color: point.isFullTankMethod ? _blue : _muted,
-            ),
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
+            border: Border.all(color: _line),
           ),
-          const SizedBox(width: _tileGap),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${_formatDateShort(point.record.date)}  ${_formatEfficiency(point.value)}',
-                  style: TextStyle(
-                    color: _ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: (point.isFullTankMethod ? _blue : _muted).withValues(
+                    alpha: 0.12,
                   ),
+                  borderRadius: BorderRadius.circular(21),
                 ),
-                const SizedBox(height: _space4),
-                Text(
-                  '${_formatDistance(distance)} ・ ${_formatVolume(point.record.liters)}',
-                  style: TextStyle(color: _muted, fontSize: 12),
+                child: Icon(
+                  point.isFullTankMethod
+                      ? Icons.local_gas_station
+                      : Icons.speed_outlined,
+                  color: point.isFullTankMethod ? _blue : _muted,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: _tileGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_formatDateShort(point.record.date)}  ${_formatEfficiency(point.value)}',
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      '${_formatDistance(distance)} ・ ${_formatVolume(point.record.liters)}',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                point.isFullTankMethod
+                    ? _strings.fullTankMethod
+                    : _strings.reference,
+                style: TextStyle(
+                  color: point.isFullTankMethod ? _blue : _muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
           ),
-          Text(
-            point.isFullTankMethod
-                ? _strings.fullTankMethod
-                : _strings.reference,
-            style: TextStyle(
-              color: point.isFullTankMethod ? _blue : _muted,
-              fontSize: 12,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -4442,6 +4849,96 @@ class _SummaryPageState extends State<SummaryPage> {
     return result;
   }
 
+  void _openMonthItems(MonthCategoryTotals month) {
+    final now = DateTime(month.year, month.month, 1);
+    final fuel = widget.records
+        .where(
+          (record) =>
+              record.date.year == month.year &&
+              record.date.month == month.month,
+        )
+        .toList();
+    final costs = widget.maintenance.where((cost) {
+      return maintenanceOccurrenceCount(
+            cost,
+            DateTime(month.year, month.month, 1),
+            DateTime(month.year, month.month + 1, 1),
+          ) >
+          0;
+    }).toList();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CostItemsPage(
+          title: _monthSpendLabel(month, _period, DateTime.now()),
+          subtitle: _strings.periodLabel(SpendPeriod.month, now),
+          fuel: fuel,
+          costs: costs,
+          period: SpendPeriod.month,
+          now: now,
+          carName: (id) {
+            final matches = widget.cars.where((car) => car.id == id);
+            return matches.isEmpty ? id : matches.first.name;
+          },
+          onEditFuel: widget.onEditRecord == null
+              ? null
+              : (record) async {
+                  final result = await _editRecord(record);
+                  return result;
+                },
+          onEditCost: widget.onEditMaintenance == null
+              ? null
+              : (existing) => _editMaintenance(existing: existing),
+        ),
+      ),
+    );
+  }
+
+  void _openSummaryItems({
+    required String title,
+    bool fuelOnly = false,
+    bool receiptsOnly = false,
+    String? carId,
+  }) {
+    final now = DateTime.now();
+    final fuel = widget.records.where((record) {
+      final carMatches =
+          carId == null ||
+          widget.cars.any(
+            (car) => car.id == carId && car.matchesRecord(record),
+          );
+      return carMatches &&
+          recordInSpendPeriod(record, _period, now) &&
+          (!receiptsOnly || record.hasReceipt);
+    }).toList();
+    final costs = fuelOnly || receiptsOnly
+        ? const <MaintenanceCost>[]
+        : widget.maintenance.where((cost) {
+            final carMatches = carId == null || cost.carId == carId;
+            return carMatches &&
+                maintenanceOccurrencesInPeriod(cost, _period, now) > 0;
+          }).toList();
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CostItemsPage(
+          title: title,
+          subtitle: _strings.periodLabel(_period, now),
+          fuel: fuel,
+          costs: costs,
+          period: _period,
+          now: now,
+          carName: (id) {
+            final matches = widget.cars.where((car) => car.id == id);
+            return matches.isEmpty ? id : matches.first.name;
+          },
+          onEditFuel: widget.onEditRecord == null ? null : _editRecord,
+          onEditCost: widget.onEditMaintenance == null
+              ? null
+              : (existing) => _editMaintenance(existing: existing),
+        ),
+      ),
+    );
+  }
+
   void _openDetail({
     required CategorySpend spend,
     required String periodLabel,
@@ -4485,7 +4982,12 @@ class _SummaryPageState extends State<SummaryPage> {
         .length;
     final spends = categorySpendOf(periodRecords);
     final periodLabel = _strings.periodLabel(_period, now);
-    final months = monthCategoryTotalsOf(widget.records, _period, now);
+    final months = monthCategoryTotalsOf(
+      widget.records,
+      _period,
+      now,
+      maintenance: widget.maintenance,
+    );
     final maxMonthly = months.fold<int>(
       1,
       (max, month) => month.totalYen > max ? month.totalYen : max,
@@ -4515,6 +5017,13 @@ class _SummaryPageState extends State<SummaryPage> {
               includeAll: true,
               onChanged: (period) => setState(() => _period = period),
             ),
+            if (_period == SpendPeriod.all) ...[
+              const SizedBox(height: _space8),
+              Text(
+                _strings.openEndedRule,
+                style: TextStyle(color: _muted, fontSize: 12, height: 1.4),
+              ),
+            ],
             const SizedBox(height: _tileGap),
             Row(
               children: [
@@ -4522,6 +5031,7 @@ class _SummaryPageState extends State<SummaryPage> {
                   child: _SummaryMetric(
                     label: periodLabel,
                     value: _formatYen(periodTotal),
+                    onTap: () => _openSummaryItems(title: periodLabel),
                   ),
                 ),
                 const SizedBox(width: _tileGap),
@@ -4529,6 +5039,10 @@ class _SummaryPageState extends State<SummaryPage> {
                   child: _SummaryMetric(
                     label: _strings.fuelAmount,
                     value: _formatVolume(periodLiters),
+                    onTap: () => _openSummaryItems(
+                      title: _strings.fuelAmount,
+                      fuelOnly: true,
+                    ),
                   ),
                 ),
               ],
@@ -4537,6 +5051,10 @@ class _SummaryPageState extends State<SummaryPage> {
             _SummaryMetric(
               label: _strings.receipts,
               value: _strings.receiptCount(receiptCount),
+              onTap: () => _openSummaryItems(
+                title: _strings.receipts,
+                receiptsOnly: true,
+              ),
             ),
             const SizedBox(height: _space8),
             Text(
@@ -4605,6 +5123,13 @@ class _SummaryPageState extends State<SummaryPage> {
                   periodLabel: periodLabel,
                   vehicleName: car.name,
                 ),
+                onOpenFuel: () => _openSummaryItems(
+                  title: car.name,
+                  fuelOnly: true,
+                  carId: car.id,
+                ),
+                onOpenTotal: () =>
+                    _openSummaryItems(title: car.name, carId: car.id),
                 onOpenMaintenance: (kind) {
                   Navigator.of(context).push<void>(
                     MaterialPageRoute(
@@ -4652,6 +5177,7 @@ class _SummaryPageState extends State<SummaryPage> {
                         label: _monthSpendLabel(month, _period, now),
                         totals: month,
                         maxTotal: maxMonthly,
+                        onTap: () => _openMonthItems(month),
                       ),
                   ],
                 ),
@@ -4665,69 +5191,82 @@ class _SummaryPageState extends State<SummaryPage> {
 }
 
 class _SummaryMetric extends StatelessWidget {
-  const _SummaryMetric({required this.label, required this.value});
+  const _SummaryMetric({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(_cardPadding),
-      decoration: BoxDecoration(
-        color: _panel,
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(_radiusSm),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(color: _muted)),
-          const SizedBox(height: _space8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: TextStyle(
-                color: _ink,
-                fontSize: 24,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
+        child: Container(
+          padding: const EdgeInsets.all(_cardPadding),
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(_radiusSm),
           ),
-        ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(color: _muted)),
+              const SizedBox(height: _space8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
 class _MetricRow extends StatelessWidget {
-  const _MetricRow({required this.label, required this.value});
+  const _MetricRow({required this.label, required this.value, this.onTap});
 
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: _tileGap),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(color: _muted, fontWeight: FontWeight.w700),
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: _tileGap),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(color: _muted, fontWeight: FontWeight.w700),
+              ),
             ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              color: _ink,
-              fontWeight: FontWeight.w900,
-              fontFamily: _displayFont,
+            Text(
+              value,
+              style: TextStyle(
+                color: _ink,
+                fontWeight: FontWeight.w900,
+                fontFamily: _displayFont,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -4756,28 +5295,41 @@ class _CategoryLegend extends StatelessWidget {
       runSpacing: 4,
       children: [
         for (final category in ExpenseCategory.values)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: categoryAccent(category),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                category.label,
-                style: TextStyle(
-                  color: _muted,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
+          _LegendDot(color: categoryAccent(category), label: category.label),
+        _LegendDot(color: _deepRed, label: _strings.maintenance),
+      ],
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
           ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: _muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       ],
     );
   }
@@ -4788,11 +5340,13 @@ class _MonthCategoryBar extends StatelessWidget {
     required this.label,
     required this.totals,
     required this.maxTotal,
+    this.onTap,
   });
 
   final String label;
   final MonthCategoryTotals totals;
   final int maxTotal;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -4801,74 +5355,93 @@ class _MonthCategoryBar extends StatelessWidget {
     final remainder = scale - total;
     return Padding(
       padding: const EdgeInsets.only(bottom: _tileGap),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(color: _muted, fontSize: 12),
-                ),
-              ),
-              Text(
-                _formatYen(total),
-                style: TextStyle(
-                  color: _ink,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(_radiusPill),
-            child: SizedBox(
-              height: 10,
-              width: double.infinity,
-              child: total <= 0
-                  ? ColoredBox(color: _line)
-                  : Row(
-                      children: [
-                        for (final category in ExpenseCategory.values)
-                          if (totals.yenFor(category) > 0)
-                            Expanded(
-                              flex: totals.yenFor(category),
-                              child: ColoredBox(
-                                color: categoryAccent(category),
-                              ),
-                            ),
-                        if (remainder > 0)
-                          Expanded(
-                            flex: remainder,
-                            child: ColoredBox(color: _line),
-                          ),
-                      ],
-                    ),
-            ),
-          ),
-          if (total > 0) ...[
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              runSpacing: 2,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                for (final category in ExpenseCategory.values)
-                  if (totals.yenFor(category) > 0)
-                    Text(
-                      '${category.label} ${_formatYen(totals.yenFor(category))}',
-                      style: TextStyle(
-                        color: categoryAccent(category),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(color: _muted, fontSize: 12),
+                  ),
+                ),
+                Text(
+                  _formatYen(total),
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ],
             ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(_radiusPill),
+              child: SizedBox(
+                height: 10,
+                width: double.infinity,
+                child: total <= 0
+                    ? ColoredBox(color: _line)
+                    : Row(
+                        children: [
+                          for (final category in ExpenseCategory.values)
+                            if (totals.yenFor(category) > 0)
+                              Expanded(
+                                flex: totals.yenFor(category),
+                                child: ColoredBox(
+                                  color: categoryAccent(category),
+                                ),
+                              ),
+                          if (totals.maintenanceYen > 0)
+                            Expanded(
+                              flex: totals.maintenanceYen,
+                              child: ColoredBox(color: _deepRed),
+                            ),
+                          if (remainder > 0)
+                            Expanded(
+                              flex: remainder,
+                              child: ColoredBox(color: _line),
+                            ),
+                        ],
+                      ),
+              ),
+            ),
+            if (total > 0) ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                children: [
+                  for (final category in ExpenseCategory.values)
+                    if (totals.yenFor(category) > 0)
+                      Text(
+                        '${category.label} ${_formatYen(totals.yenFor(category))}',
+                        style: TextStyle(
+                          color: categoryAccent(category),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                  for (final entry in totals.maintenanceByKind.entries)
+                    if (entry.value > 0)
+                      Text(
+                        '${entry.key.label} ${_formatYen(entry.value)}',
+                        style: TextStyle(
+                          color: _deepRed,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                ],
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -4884,6 +5457,8 @@ class _CarSummaryTile extends StatelessWidget {
     required this.periodLabel,
     required this.onOpen,
     required this.onOpenMaintenance,
+    required this.onOpenFuel,
+    required this.onOpenTotal,
   });
 
   final CarProfile car;
@@ -4894,6 +5469,8 @@ class _CarSummaryTile extends StatelessWidget {
   final String periodLabel;
   final ValueChanged<CategorySpend> onOpen;
   final ValueChanged<MaintenanceKind> onOpenMaintenance;
+  final VoidCallback onOpenFuel;
+  final VoidCallback onOpenTotal;
 
   @override
   Widget build(BuildContext context) {
@@ -4959,14 +5536,26 @@ class _CarSummaryTile extends StatelessWidget {
               _MetricRow(
                 label: _strings.recordCount,
                 value: _strings.count(records.length),
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpenFuel();
+                },
               ),
               _MetricRow(
                 label: _strings.totalVolume,
                 value: _formatVolume(liters),
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpenFuel();
+                },
               ),
               _MetricRow(
                 label: _strings.totalCost,
                 value: _formatYen(fuel + running),
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpenTotal();
+                },
               ),
               _MetricRow(label: _strings.fuelCost, value: _formatYen(fuel)),
               _MetricRow(
@@ -5758,10 +6347,7 @@ class _MaintenanceDetailPageState extends State<_MaintenanceDetailPage> {
             _space28,
           ),
           children: [
-            Text(
-              scope,
-              style: TextStyle(color: _muted, fontSize: 13),
-            ),
+            Text(scope, style: TextStyle(color: _muted, fontSize: 13)),
             const SizedBox(height: _tileGap),
             _SummaryMetric(
               label: _strings.maintenance,
@@ -5847,7 +6433,7 @@ class _MaintenanceItemTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '$carName · ${cost.recurrence.label}',
+                      cost.kind.label,
                       style: TextStyle(
                         color: _ink,
                         fontWeight: FontWeight.w800,
@@ -5855,7 +6441,7 @@ class _MaintenanceItemTile extends StatelessWidget {
                     ),
                     const SizedBox(height: _space4),
                     Text(
-                      '${_strings.timesAmount(cost.amountYen, count)} · ${_strings.perOccurrence} ${_formatYen(cost.amountYen)}',
+                      '$carName · ${cost.recurrence.label} · ${_strings.timesAmount(cost.amountYen, count)}',
                       style: TextStyle(color: _muted, fontSize: 12),
                     ),
                     if (cost.memo.isNotEmpty)
@@ -5914,6 +6500,7 @@ class _MaintenanceEditorSheetState extends State<_MaintenanceEditorSheet> {
   late CostRecurrence _recurrence =
       widget.existing?.recurrence ?? CostRecurrence.monthly;
   late DateTime _startDate = widget.existing?.startDate ?? DateTime.now();
+  late DateTime? _endDate = widget.existing?.endDate;
   late ExpenseCategory _expenseCategory = widget.proUnlocked
       ? widget.existing?.expenseCategory ?? ExpenseCategory.personal
       : ExpenseCategory.personal;
@@ -6045,8 +6632,39 @@ class _MaintenanceEditorSheetState extends State<_MaintenanceEditorSheet> {
                 label: _strings.firstDate,
                 value: _formatDateFull(_startDate),
                 icon: Icons.calendar_today_outlined,
-                onTap: _pickDate,
+                onTap: () => _pickDate(false),
               ),
+              if (_recurrence != CostRecurrence.once) ...[
+                const SizedBox(height: 12),
+                _SelectionField(
+                  label: _strings.endDate,
+                  value: _endDate == null
+                      ? _strings.noEndDate
+                      : _formatDateFull(_endDate!),
+                  icon: Icons.event_outlined,
+                  onTap: () => _pickDate(true),
+                ),
+                if (_endDate != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setState(() => _endDate = null),
+                      child: Text(_strings.clearEndDate),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      _strings.openEndedRule,
+                      style: TextStyle(
+                        color: _muted,
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+              ],
               if (widget.proUnlocked) ...[
                 const SizedBox(height: 12),
                 _ExpenseSelector(
@@ -6129,17 +6747,24 @@ class _MaintenanceEditorSheetState extends State<_MaintenanceEditorSheet> {
     setState(() => _carId = picked);
   }
 
-  Future<void> _pickDate() async {
+  Future<void> _pickDate(bool end) async {
+    final initial = end ? (_endDate ?? _startDate) : _startDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _startDate,
+      initialDate: initial,
       firstDate: DateTime(1970),
       lastDate: DateTime(2100),
     );
     if (picked == null) {
       return;
     }
-    setState(() => _startDate = picked);
+    setState(() {
+      if (end) {
+        _endDate = picked;
+      } else {
+        _startDate = picked;
+      }
+    });
   }
 
   void _save() {
@@ -6164,10 +6789,142 @@ class _MaintenanceEditorSheetState extends State<_MaintenanceEditorSheet> {
         kind: _kind,
         amountYen: amount,
         startDate: DateTime(_startDate.year, _startDate.month, _startDate.day),
+        endDate: _recurrence == CostRecurrence.once || _endDate == null
+            ? null
+            : DateTime(_endDate!.year, _endDate!.month, _endDate!.day),
         recurrence: _recurrence,
         memo: _memoController.text.trim(),
         expenseCategory: keptCategory,
         businessUsePercent: keptPercent,
+      ),
+    );
+  }
+}
+
+class _CostItemsPage extends StatefulWidget {
+  const _CostItemsPage({
+    required this.title,
+    required this.subtitle,
+    required this.fuel,
+    required this.costs,
+    required this.period,
+    required this.now,
+    required this.carName,
+    this.onEditFuel,
+    this.onEditCost,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<FuelRecord> fuel;
+  final List<MaintenanceCost> costs;
+  final SpendPeriod period;
+  final DateTime now;
+  final String Function(String carId) carName;
+  final Future<Object?> Function(FuelRecord record)? onEditFuel;
+  final Future<Object?> Function(MaintenanceCost cost)? onEditCost;
+
+  @override
+  State<_CostItemsPage> createState() => _CostItemsPageState();
+}
+
+class _CostItemsPageState extends State<_CostItemsPage> {
+  late final List<FuelRecord> _fuel = List.of(widget.fuel);
+  late final List<MaintenanceCost> _costs = List.of(widget.costs);
+
+  @override
+  Widget build(BuildContext context) {
+    final fuelTotal = _fuel.fold<int>(
+      0,
+      (sum, record) => sum + record.amountYen,
+    );
+    final runningTotal = _costs.fold<int>(
+      0,
+      (sum, cost) =>
+          sum + maintenanceAmountInPeriod(cost, widget.period, widget.now),
+    );
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        title: Text(
+          widget.title,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [
+            Text(widget.subtitle, style: TextStyle(color: _muted)),
+            const SizedBox(height: 12),
+            Text(
+              _formatYen(fuelTotal + runningTotal),
+              style: TextStyle(
+                color: _ink,
+                fontSize: 28,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${_strings.fuelCost} ${_formatYen(fuelTotal)} · ${_strings.maintenance} ${_formatYen(runningTotal)}',
+              style: TextStyle(color: _muted, fontSize: 12),
+            ),
+            const SizedBox(height: 18),
+            if (_fuel.isEmpty && _costs.isEmpty)
+              Text(
+                _strings.noRecordsInPeriod(widget.subtitle),
+                style: TextStyle(color: _muted, height: 1.4),
+              ),
+            for (final record in _fuel) ...[
+              _CategoryFillTile(
+                record: record,
+                onTap: widget.onEditFuel == null
+                    ? null
+                    : () async {
+                        final result = await widget.onEditFuel!(record);
+                        if (!mounted || result == null) return;
+                        setState(() {
+                          final index = _fuel.indexOf(record);
+                          if (index < 0) return;
+                          if (result is FuelRecord) {
+                            _fuel[index] = result;
+                          } else if (result is _DeleteRecordAction) {
+                            _fuel.removeAt(index);
+                          }
+                        });
+                      },
+              ),
+              const SizedBox(height: 10),
+            ],
+            for (final cost in _costs) ...[
+              _MaintenanceItemTile(
+                cost: cost,
+                period: widget.period,
+                now: widget.now,
+                carName: widget.carName(cost.carId),
+                onTap: widget.onEditCost == null
+                    ? null
+                    : () async {
+                        final result = await widget.onEditCost!(cost);
+                        if (!mounted || result == null) return;
+                        setState(() {
+                          final index = _costs.indexWhere(
+                            (item) => item.id == cost.id,
+                          );
+                          if (result is _DeleteMaintenanceAction) {
+                            _costs.removeWhere((item) => item.id == result.id);
+                          } else if (result is MaintenanceCost && index >= 0) {
+                            _costs[index] = result;
+                          }
+                        });
+                      },
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -7878,7 +8635,38 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _showReceiptListPage() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (context) => ReceiptListPage(records: _records),
+        builder: (context) => ReceiptListPage(
+          records: _records,
+          onEdit: (record) async {
+            final index = _records.indexOf(record);
+            if (index < 0) {
+              return null;
+            }
+            final result = await showModalBottomSheet<Object>(
+              context: context,
+              showDragHandle: true,
+              isScrollControlled: true,
+              backgroundColor: _luxuryBlack,
+              builder: (context) => _AddRecordSheet(
+                cars: _cars,
+                proUnlocked: _proUnlocked,
+                initialRecord: _records[index],
+                allowDelete: true,
+              ),
+            );
+            if (result is FuelRecord) {
+              setState(() {
+                _records[index] = result;
+                _records.sort((a, b) => b.date.compareTo(a.date));
+              });
+              await _persistSettingsState();
+            } else if (result is _DeleteRecordAction) {
+              setState(() => _records.removeAt(index));
+              await _persistSettingsState();
+            }
+            return result;
+          },
+        ),
       ),
     );
   }
