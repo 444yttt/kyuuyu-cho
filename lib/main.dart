@@ -453,8 +453,8 @@ class _AppStrings {
   String get loadSampleData => isJapanese ? 'サンプルデータを読み込み' : 'Load sample data';
   String get resetAllData => isJapanese ? '全データを初期化' : 'Reset all data';
   String get expenseCategoryEnabled => isJapanese
-      ? '給油記録で個人・経費・按分を選択できます'
-      : 'Choose personal, business, or split on each fuel record';
+      ? '集計で個人・経費・按分の合計と内訳を確認できます'
+      : 'Stats shows personal, business, and split totals';
   String get expenseCategoryLocked => isJapanese
       ? '個人利用は無料、経費管理はPro'
       : 'Personal use is free. Expense management is Pro.';
@@ -568,8 +568,8 @@ class _AppStrings {
       ? 'Documentsディレクトリを取得できませんでした'
       : 'Could not get the Documents directory';
   String get expenseGuideMessage => isJapanese
-      ? '給油を記録するときに、個人・経費・按分を選択できます。按分は事業利用割合を指定して、CSVに経費対象額を出力します。'
-      : 'When adding fuel, choose personal, business, or split. Split uses a business-use percentage and outputs the deductible amount in CSV.';
+      ? '給油を記録するときに、個人・経費・按分を選択できます。ホームと集計の区分別で、期間ごとの総額を確認し、数字をタップするとその給油を表示します。按分は事業利用割合を指定し、経費対象額を集計とCSVに出します。'
+      : 'When adding fuel, choose personal, business, or split. Home and Stats show each category total for the period, and tapping a number lists those fills. Split uses a business-use percentage and includes the deductible amount in Stats and CSV.';
   String get iCloudGuideMessage => isJapanese
       ? '純正のiCloud設定に給油帳を表示するには、Apple DeveloperのBundle IDとXcode署名でiCloud Capabilityを有効にする必要があります。'
       : 'To show Fuel Log in native iCloud settings, enable the iCloud capability for the Bundle ID in Apple Developer and Xcode signing.';
@@ -623,6 +623,25 @@ class _AppStrings {
       isJapanese ? '$labelを入力してください' : 'Enter $label';
   String get invalidNumber =>
       isJapanese ? '正しい数値を入力してください' : 'Enter a valid number';
+  String get byCategory => isJapanese ? '区分別' : 'By category';
+  String get categoryShort => isJapanese ? '区分' : 'Category';
+  String get thisMonthCategory => isJapanese ? '今月の区分' : 'This month';
+  String get thisYearCategory => isJapanese ? '今年の区分' : 'This year';
+  String get allPeriods => isJapanese ? 'すべて' : 'All';
+  String get allTime => isJapanese ? '全期間' : 'All time';
+  String get noCategoryRecords =>
+      isJapanese ? 'この区分の記録はありません' : 'No records in this category';
+  String get deductibleShort => isJapanese ? '対象' : 'Deductible';
+  String get editFromDetail =>
+      isJapanese ? 'タップして区分を修正' : 'Tap to edit the category';
+  String periodLabel(SpendPeriod period, DateTime now) {
+    return switch (period) {
+      SpendPeriod.month =>
+        isJapanese ? '${now.year}年${now.month}月' : '${now.year}/${now.month}',
+      SpendPeriod.year => isJapanese ? '${now.year}年' : '${now.year}',
+      SpendPeriod.all => allTime,
+    };
+  }
 }
 
 _AppStrings get _strings => _AppStrings(_activeLocale.languageCode == 'ja');
@@ -1118,12 +1137,17 @@ ThemeData _buildAppTheme(_AppPalette palette) {
       surfaceTintColor: palette.luxuryBlack,
       foregroundColor: palette.ink,
       iconTheme: IconThemeData(color: palette.ink),
-      titleTextStyle: TextStyle(
-        color: palette.ink,
+      titleTextStyle: const TextStyle(
         fontFamily: _bodyFont,
+        fontFamilyFallback: [
+          'Hiragino Sans',
+          'Hiragino Kaku Gothic ProN',
+          'Hiragino Sans GB',
+          'Helvetica Neue',
+        ],
         fontSize: 20,
         fontWeight: FontWeight.w800,
-      ),
+      ).copyWith(color: palette.ink),
       systemOverlayStyle: palette.brightness == Brightness.light
           ? SystemUiOverlayStyle.dark
           : SystemUiOverlayStyle.light,
@@ -1182,6 +1206,16 @@ class FuelRecord {
 
   int get deductibleAmountYen {
     return (amountYen * businessUsePercent / 100).round();
+  }
+
+  String get categoryBadgeLabel {
+    return switch (expenseCategory) {
+      ExpenseCategory.personal => expenseCategory.label,
+      ExpenseCategory.business =>
+        '${expenseCategory.label} $businessUsePercent%',
+      ExpenseCategory.split =>
+        '${expenseCategory.label} $businessUsePercent% ・ ${_formatYen(deductibleAmountYen)}',
+    };
   }
 
   FuelRecord copyWith({
@@ -1270,6 +1304,46 @@ class FuelRecord {
       businessUsePercent: percent.clamp(0, 100).toInt(),
     );
   }
+}
+
+enum SpendPeriod { month, year, all }
+
+bool recordInSpendPeriod(FuelRecord record, SpendPeriod period, DateTime now) {
+  return switch (period) {
+    SpendPeriod.month =>
+      record.date.year == now.year && record.date.month == now.month,
+    SpendPeriod.year => record.date.year == now.year,
+    SpendPeriod.all => true,
+  };
+}
+
+class CategorySpend {
+  const CategorySpend({required this.category, required this.records});
+
+  final ExpenseCategory category;
+  final List<FuelRecord> records;
+
+  int get grossYen => records.fold(0, (sum, record) => sum + record.amountYen);
+
+  int get deductibleYen =>
+      records.fold(0, (sum, record) => sum + record.deductibleAmountYen);
+
+  int get count => records.length;
+}
+
+List<CategorySpend> categorySpendOf(Iterable<FuelRecord> records) {
+  final source = records.toList();
+  return [
+    for (final category in ExpenseCategory.values)
+      CategorySpend(
+        category: category,
+        records:
+            source
+                .where((record) => record.expenseCategory == category)
+                .toList()
+              ..sort((a, b) => b.date.compareTo(a.date)),
+      ),
+  ];
 }
 
 class PdfReportService {
@@ -1559,7 +1633,16 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
     required double liters,
     required int amountYen,
     String memo = '',
+    ExpenseCategory category = ExpenseCategory.personal,
+    int? businessUsePercent,
   }) {
+    final percent =
+        businessUsePercent ??
+        switch (category) {
+          ExpenseCategory.personal => 0,
+          ExpenseCategory.business => 100,
+          ExpenseCategory.split => 50,
+        };
     return FuelRecord(
       carId: car.id,
       carName: car.displayName,
@@ -1570,6 +1653,8 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       isFullTank: true,
       hasReceipt: false,
       memo: memo,
+      expenseCategory: category,
+      businessUsePercent: percent,
     );
   }
 
@@ -1585,6 +1670,7 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       liters: 38.4,
       amountYen: 6912,
       memo: 'サンプル',
+      category: ExpenseCategory.personal,
     ),
     record(
       car: rangeRover,
@@ -1592,6 +1678,8 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       odometerKm: 23000,
       liters: 32.1,
       amountYen: 5778,
+      category: ExpenseCategory.split,
+      businessUsePercent: 40,
     ),
     record(
       car: rangeRover,
@@ -1599,6 +1687,7 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       odometerKm: 23360,
       liters: 32.2,
       amountYen: 5796,
+      category: ExpenseCategory.business,
     ),
     record(
       car: ferrari296,
@@ -1627,6 +1716,7 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       odometerKm: 12880,
       liters: 48.0,
       amountYen: 8640,
+      category: ExpenseCategory.business,
     ),
     record(
       car: lm,
@@ -1634,6 +1724,8 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       odometerKm: 13190,
       liters: 44.8,
       amountYen: 8064,
+      category: ExpenseCategory.split,
+      businessUsePercent: 60,
     ),
     record(
       car: lm,
@@ -1641,6 +1733,7 @@ List<FuelRecord> _sampleFuelRecords(DateTime today) {
       odometerKm: 13501,
       liters: 45.2,
       amountYen: 8136,
+      category: ExpenseCategory.personal,
     ),
   ]..sort((a, b) => b.date.compareTo(a.date));
 }
@@ -1681,6 +1774,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
   DateTime? _lastRecordHintAt;
   Timer? _recordHintTimer;
   int _topAnimationDirection = 1;
+  SpendPeriod _categoryPeriod = SpendPeriod.year;
 
   @override
   void initState() {
@@ -1719,16 +1813,26 @@ class _FuelHomePageState extends State<FuelHomePage> {
     final selectedRecords = List<FuelRecord>.of(topView.records)
       ..sort((a, b) => b.date.compareTo(a.date));
     final visibleRecords = selectedRecords;
-    final monthlyTotal = visibleRecords
+    final monthlyRecords = visibleRecords
         .where(
-          (record) =>
-              record.date.month == today.month &&
-              record.date.year == today.year,
+          (record) => recordInSpendPeriod(record, SpendPeriod.month, today),
         )
-        .fold<int>(0, (total, record) => total + record.amountYen);
-    final yearlyTotal = visibleRecords
-        .where((record) => record.date.year == today.year)
-        .fold<int>(0, (total, record) => total + record.amountYen);
+        .toList();
+    final yearlyRecords = visibleRecords
+        .where((record) => recordInSpendPeriod(record, SpendPeriod.year, today))
+        .toList();
+    final monthlyTotal = monthlyRecords.fold<int>(
+      0,
+      (total, record) => total + record.amountYen,
+    );
+    final yearlyTotal = yearlyRecords.fold<int>(
+      0,
+      (total, record) => total + record.amountYen,
+    );
+    final categoryRecords = _categoryPeriod == SpendPeriod.month
+        ? monthlyRecords
+        : yearlyRecords;
+    final categorySpend = categorySpendOf(categoryRecords);
 
     return Scaffold(
       body: Stack(
@@ -1772,6 +1876,31 @@ class _FuelHomePageState extends State<FuelHomePage> {
                                   receiptCount: visibleRecords
                                       .where((r) => r.hasReceipt)
                                       .length,
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(
+                                _screenPadding,
+                                _tileGap,
+                                _screenPadding,
+                                0,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: _CategoryTotalStrip(
+                                  period: _categoryPeriod,
+                                  spends: categorySpend,
+                                  onPeriodChanged: (period) {
+                                    setState(() => _categoryPeriod = period);
+                                  },
+                                  onOpen: (spend) => _openCategoryDetail(
+                                    spend: spend,
+                                    periodLabel: _strings.periodLabel(
+                                      _categoryPeriod,
+                                      today,
+                                    ),
+                                    vehicleName: topView.name,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1886,7 +2015,15 @@ class _FuelHomePageState extends State<FuelHomePage> {
     await _saveStoredData();
   }
 
-  Future<void> _showEditRecordSheet(int index) async {
+  Future<Object?> _editStoredRecord(FuelRecord record) {
+    final index = _records.indexOf(record);
+    if (index < 0) {
+      return Future<Object?>.value();
+    }
+    return _showEditRecordSheet(index);
+  }
+
+  Future<Object?> _showEditRecordSheet(int index) async {
     final result = await showModalBottomSheet<Object>(
       context: context,
       showDragHandle: true,
@@ -1900,7 +2037,7 @@ class _FuelHomePageState extends State<FuelHomePage> {
       ),
     );
     if (result == null) {
-      return;
+      return null;
     }
     setState(() {
       if (result is FuelRecord) {
@@ -1911,6 +2048,25 @@ class _FuelHomePageState extends State<FuelHomePage> {
       }
     });
     await _saveStoredData();
+    return result;
+  }
+
+  Future<void> _openCategoryDetail({
+    required CategorySpend spend,
+    required String periodLabel,
+    String? vehicleName,
+  }) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CategoryDetailPage(
+          category: spend.category,
+          periodLabel: periodLabel,
+          vehicleName: vehicleName,
+          records: spend.records,
+          onEditRecord: _proUnlocked ? _editStoredRecord : null,
+        ),
+      ),
+    );
   }
 
   Future<void> _pickTopCar() async {
@@ -2014,7 +2170,11 @@ class _FuelHomePageState extends State<FuelHomePage> {
   Future<void> _showSummaryPage() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (context) => SummaryPage(records: _records, cars: _cars),
+        builder: (context) => SummaryPage(
+          records: _records,
+          cars: _cars,
+          onEditRecord: _proUnlocked ? _editStoredRecord : null,
+        ),
       ),
     );
     _scheduleRecordHint(force: true, delay: const Duration(milliseconds: 280));
@@ -2937,10 +3097,8 @@ class _FuelRecordTile extends StatelessWidget {
                     '${_formatVolume(record.liters)} ・ ${_formatYen(record.amountYen)} ・ ${efficiency == null ? _strings.waitingCalculation : '${_formatEfficiency(efficiency!)}${isReferenceEfficiency ? ' ${_strings.reference}' : ''}'}',
                     style: TextStyle(color: _muted, fontSize: 13),
                   ),
-                  if (record.expenseCategory != ExpenseCategory.personal) ...[
-                    const SizedBox(height: 7),
-                    _ExpenseBadge(record: record),
-                  ],
+                  const SizedBox(height: 7),
+                  _ExpenseBadge(record: record),
                   const SizedBox(height: 7),
                   Row(
                     children: [
@@ -2979,13 +3137,16 @@ class _ExpenseBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text =
-        '${record.expenseCategory.label} ${record.businessUsePercent}% ・ ${_formatYen(record.deductibleAmountYen)}';
+    final text = record.categoryBadgeLabel;
+    final personal = record.expenseCategory == ExpenseCategory.personal;
+    final color = personal ? _muted : _blue;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _blue.withValues(alpha: 0.16),
+        color: color.withValues(alpha: personal ? 0.1 : 0.16),
         borderRadius: BorderRadius.circular(_radiusPill),
-        border: Border.all(color: _blue.withValues(alpha: 0.32)),
+        border: Border.all(
+          color: color.withValues(alpha: personal ? 0.28 : 0.32),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -2995,12 +3156,16 @@ class _ExpenseBadge extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.work_outline, color: _blue, size: 14),
+            Icon(
+              personal ? Icons.person_outline : Icons.work_outline,
+              color: color,
+              size: 14,
+            ),
             const SizedBox(width: _space4),
             Text(
               text,
               style: TextStyle(
-                color: _blue,
+                color: color,
                 fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
@@ -3115,17 +3280,17 @@ class _ReceiptTile extends StatelessWidget {
                     '${_formatYen(record.amountYen)} ・ ${_formatVolume(record.liters)}',
                     style: TextStyle(color: _muted, fontSize: 13),
                   ),
-                  if (record.expenseCategory != ExpenseCategory.personal) ...[
-                    const SizedBox(height: _space4),
-                    Text(
-                      '${record.expenseCategory.label} ${record.businessUsePercent}% ・ ${_formatYen(record.deductibleAmountYen)}',
-                      style: TextStyle(
-                        color: _blue,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  const SizedBox(height: _space4),
+                  Text(
+                    record.categoryBadgeLabel,
+                    style: TextStyle(
+                      color: record.expenseCategory == ExpenseCategory.personal
+                          ? _muted
+                          : _blue,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -3679,29 +3844,73 @@ class _EfficiencyPointTile extends StatelessWidget {
   }
 }
 
-class SummaryPage extends StatelessWidget {
-  const SummaryPage({super.key, required this.records, required this.cars});
+class SummaryPage extends StatefulWidget {
+  const SummaryPage({
+    super.key,
+    required this.records,
+    required this.cars,
+    this.onEditRecord,
+  });
 
   final List<FuelRecord> records;
   final List<CarProfile> cars;
+  final Future<Object?> Function(FuelRecord record)? onEditRecord;
+
+  @override
+  State<SummaryPage> createState() => _SummaryPageState();
+}
+
+class _SummaryPageState extends State<SummaryPage> {
+  SpendPeriod _period = SpendPeriod.year;
+
+  Future<Object?> _editRecord(FuelRecord record) async {
+    final result = await widget.onEditRecord?.call(record);
+    if (mounted) {
+      setState(() {});
+    }
+    return result;
+  }
+
+  void _openDetail({
+    required CategorySpend spend,
+    required String periodLabel,
+    String? vehicleName,
+  }) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _CategoryDetailPage(
+          category: spend.category,
+          periodLabel: periodLabel,
+          vehicleName: vehicleName,
+          records: spend.records,
+          onEditRecord: widget.onEditRecord == null ? null : _editRecord,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final yearlyRecords = records
-        .where((record) => record.date.year == now.year)
+    final periodRecords = widget.records
+        .where((record) => recordInSpendPeriod(record, _period, now))
         .toList();
-    final yearlyTotal = yearlyRecords.fold<int>(
+    final periodTotal = periodRecords.fold<int>(
       0,
       (total, record) => total + record.amountYen,
     );
-    final yearlyLiters = yearlyRecords.fold<double>(
+    final periodLiters = periodRecords.fold<double>(
       0,
       (total, record) => total + record.liters,
     );
-    final receiptCount = yearlyRecords
+    final receiptCount = periodRecords
         .where((record) => record.hasReceipt)
         .length;
+    final spends = categorySpendOf(periodRecords);
+    final periodLabel = _strings.periodLabel(_period, now);
+    final yearlyRecords = widget.records
+        .where((record) => recordInSpendPeriod(record, SpendPeriod.year, now))
+        .toList();
     final monthlyTotals = <int, int>{
       for (var month = 1; month <= 12; month += 1) month: 0,
     };
@@ -3733,19 +3942,25 @@ class SummaryPage extends StatelessWidget {
             _space28,
           ),
           children: [
+            _SpendPeriodToggle(
+              selected: _period,
+              includeAll: true,
+              onChanged: (period) => setState(() => _period = period),
+            ),
+            const SizedBox(height: _tileGap),
             Row(
               children: [
                 Expanded(
                   child: _SummaryMetric(
-                    label: '${now.year}年',
-                    value: _formatYen(yearlyTotal),
+                    label: periodLabel,
+                    value: _formatYen(periodTotal),
                   ),
                 ),
                 const SizedBox(width: _tileGap),
                 Expanded(
                   child: _SummaryMetric(
                     label: _strings.fuelAmount,
-                    value: _formatVolume(yearlyLiters),
+                    value: _formatVolume(periodLiters),
                   ),
                 ),
               ],
@@ -3756,31 +3971,49 @@ class SummaryPage extends StatelessWidget {
               value: _strings.receiptCount(receiptCount),
             ),
             const SizedBox(height: _sectionGap),
-            _SettingsSectionTitle(_strings.monthlyFuelCost),
-            Container(
-              padding: const EdgeInsets.all(_cardPadding),
-              decoration: BoxDecoration(
-                color: _panel,
-                borderRadius: BorderRadius.circular(_radiusSm),
+            _SettingsSectionTitle(_strings.byCategory),
+            for (final spend in spends) ...[
+              _CategorySpendTile(
+                spend: spend,
+                onTap: () =>
+                    _openDetail(spend: spend, periodLabel: periodLabel),
               ),
-              child: Column(
-                children: [
-                  for (final entry in monthlyTotals.entries)
-                    _MonthBar(
-                      month: entry.key,
-                      amount: entry.value,
-                      ratio: entry.value / maxMonthly,
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: _sectionGap),
+              const SizedBox(height: _tileGap),
+            ],
+            const SizedBox(height: _sectionGap - _tileGap),
             _SettingsSectionTitle(_strings.byVehicle),
-            for (final car in cars)
+            for (final car in widget.cars)
               _CarSummaryTile(
                 car: car,
-                records: yearlyRecords.where(car.matchesRecord).toList(),
+                records: periodRecords.where(car.matchesRecord).toList(),
+                periodLabel: periodLabel,
+                onOpen: (spend) => _openDetail(
+                  spend: spend,
+                  periodLabel: periodLabel,
+                  vehicleName: car.name,
+                ),
               ),
+            if (_period == SpendPeriod.year) ...[
+              const SizedBox(height: _sectionGap),
+              _SettingsSectionTitle(_strings.monthlyFuelCost),
+              Container(
+                padding: const EdgeInsets.all(_cardPadding),
+                decoration: BoxDecoration(
+                  color: _panel,
+                  borderRadius: BorderRadius.circular(_radiusSm),
+                ),
+                child: Column(
+                  children: [
+                    for (final entry in monthlyTotals.entries)
+                      _MonthBar(
+                        month: entry.key,
+                        amount: entry.value,
+                        ratio: entry.value / maxMonthly,
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -3908,10 +4141,17 @@ class _MonthBar extends StatelessWidget {
 }
 
 class _CarSummaryTile extends StatelessWidget {
-  const _CarSummaryTile({required this.car, required this.records});
+  const _CarSummaryTile({
+    required this.car,
+    required this.records,
+    required this.periodLabel,
+    required this.onOpen,
+  });
 
   final CarProfile car;
   final List<FuelRecord> records;
+  final String periodLabel;
+  final ValueChanged<CategorySpend> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -3935,12 +4175,14 @@ class _CarSummaryTile extends StatelessWidget {
     required int total,
     required double liters,
   }) {
+    final spends = categorySpendOf(records);
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       backgroundColor: _luxuryBlack,
       builder: (context) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(
             _screenPadding,
             _space4,
@@ -3961,7 +4203,7 @@ class _CarSummaryTile extends StatelessWidget {
               ),
               const SizedBox(height: _space4),
               Text(
-                car.model.isEmpty ? _strings.noModel : car.model,
+                '${car.model.isEmpty ? _strings.noModel : car.model} ・ $periodLabel',
                 style: TextStyle(color: _muted, height: 1.4),
               ),
               const SizedBox(height: _space16),
@@ -3974,7 +4216,18 @@ class _CarSummaryTile extends StatelessWidget {
                 value: _formatVolume(liters),
               ),
               _MetricRow(label: _strings.totalCost, value: _formatYen(total)),
-              const SizedBox(height: _space12),
+              const SizedBox(height: _space8),
+              for (final spend in spends) ...[
+                _CategorySpendTile(
+                  spend: spend,
+                  onTap: () {
+                    Navigator.pop(context);
+                    onOpen(spend);
+                  },
+                ),
+                const SizedBox(height: _tileGap),
+              ],
+              const SizedBox(height: _space4),
               FilledButton(
                 onPressed: () => Navigator.pop(context),
                 style: FilledButton.styleFrom(
@@ -3987,6 +4240,438 @@ class _CarSummaryTile extends StatelessWidget {
                 ),
                 child: Text(_strings.close),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SpendPeriodToggle extends StatelessWidget {
+  const _SpendPeriodToggle({
+    required this.selected,
+    required this.onChanged,
+    this.includeAll = false,
+    this.expand = true,
+  });
+
+  final SpendPeriod selected;
+  final ValueChanged<SpendPeriod> onChanged;
+  final bool includeAll;
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final periods = [
+      SpendPeriod.month,
+      SpendPeriod.year,
+      if (includeAll) SpendPeriod.all,
+    ];
+    return Row(
+      mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        for (final period in periods) ...[
+          if (expand)
+            Expanded(child: _periodChip(period))
+          else
+            SizedBox(width: 64, child: _periodChip(period)),
+          if (period != periods.last) const SizedBox(width: _space8),
+        ],
+      ],
+    );
+  }
+
+  Widget _periodChip(SpendPeriod period) {
+    return _ExpenseChoiceChip(
+      label: switch (period) {
+        SpendPeriod.month => _strings.thisMonth,
+        SpendPeriod.year => _strings.thisYear,
+        SpendPeriod.all => _strings.allPeriods,
+      },
+      selected: selected == period,
+      onTap: () => onChanged(period),
+    );
+  }
+}
+
+class _CategoryTotalStrip extends StatelessWidget {
+  const _CategoryTotalStrip({
+    required this.period,
+    required this.spends,
+    required this.onPeriodChanged,
+    required this.onOpen,
+  });
+
+  final SpendPeriod period;
+  final List<CategorySpend> spends;
+  final ValueChanged<SpendPeriod> onPeriodChanged;
+  final ValueChanged<CategorySpend> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = period == SpendPeriod.month
+        ? _strings.thisMonthCategory
+        : _strings.thisYearCategory;
+    return Container(
+      padding: const EdgeInsets.all(_cardPadding),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              _SpendPeriodToggle(
+                selected: period,
+                expand: false,
+                onChanged: onPeriodChanged,
+              ),
+            ],
+          ),
+          const SizedBox(height: _tileGap),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final spend in spends) ...[
+                Expanded(
+                  child: _CategoryAmountButton(
+                    spend: spend,
+                    onTap: () => onOpen(spend),
+                  ),
+                ),
+                if (spend != spends.last) const SizedBox(width: _space8),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryAmountButton extends StatelessWidget {
+  const _CategoryAmountButton({required this.spend, required this.onTap});
+
+  final CategorySpend spend;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final showDeductible =
+        spend.category == ExpenseCategory.split && spend.count > 0;
+    return Material(
+      color: _panelSoft,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                spend.category.label,
+                style: TextStyle(
+                  color: _muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: _space4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _formatYen(spend.grossYen),
+                  style: TextStyle(
+                    color: _ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                showDeductible
+                    ? '${_strings.deductibleShort} ${_formatYen(spend.deductibleYen)}'
+                    : _strings.recordTimes(spend.count),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: _muted, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategorySpendTile extends StatelessWidget {
+  const _CategorySpendTile({required this.spend, required this.onTap});
+
+  final CategorySpend spend;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final showDeductible =
+        spend.category != ExpenseCategory.personal && spend.deductibleYen > 0;
+    final subtitle = showDeductible
+        ? '${_strings.recordTimes(spend.count)} ・ ${_strings.deductibleAmount} ${_formatYen(spend.deductibleYen)}'
+        : _strings.recordTimes(spend.count);
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      spend.category.label,
+                      style: TextStyle(
+                        color: _ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: _space8),
+              Text(
+                _formatYen(spend.grossYen),
+                style: TextStyle(
+                  color: _ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(width: _space4),
+              Icon(Icons.chevron_right, color: _muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryDetailPage extends StatefulWidget {
+  const _CategoryDetailPage({
+    required this.category,
+    required this.periodLabel,
+    required this.records,
+    this.vehicleName,
+    this.onEditRecord,
+  });
+
+  final ExpenseCategory category;
+  final String periodLabel;
+  final String? vehicleName;
+  final List<FuelRecord> records;
+  final Future<Object?> Function(FuelRecord record)? onEditRecord;
+
+  @override
+  State<_CategoryDetailPage> createState() => _CategoryDetailPageState();
+}
+
+class _CategoryDetailPageState extends State<_CategoryDetailPage> {
+  late final List<FuelRecord> _records = List<FuelRecord>.of(widget.records);
+
+  int get _grossYen =>
+      _records.fold(0, (sum, record) => sum + record.amountYen);
+
+  int get _deductibleYen =>
+      _records.fold(0, (sum, record) => sum + record.deductibleAmountYen);
+
+  Future<void> _edit(FuelRecord record) async {
+    final onEdit = widget.onEditRecord;
+    if (onEdit == null) {
+      return;
+    }
+    final result = await onEdit(record);
+    if (!mounted || result == null) {
+      return;
+    }
+    setState(() {
+      final index = _records.indexOf(record);
+      if (index < 0) {
+        return;
+      }
+      if (result is FuelRecord) {
+        if (result.expenseCategory == widget.category) {
+          _records[index] = result;
+          _records.sort((a, b) => b.date.compareTo(a.date));
+        } else {
+          _records.removeAt(index);
+        }
+      } else if (result is _DeleteRecordAction) {
+        _records.removeAt(index);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final showDeductible = widget.category != ExpenseCategory.personal;
+    final scope = widget.vehicleName == null
+        ? widget.periodLabel
+        : '${widget.vehicleName} ・ ${widget.periodLabel}';
+    return Scaffold(
+      backgroundColor: _luxuryBlack,
+      appBar: AppBar(
+        backgroundColor: _luxuryBlack,
+        surfaceTintColor: _luxuryBlack,
+        title: Text(
+          widget.category.label,
+          style: TextStyle(color: _ink, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            _screenPadding,
+            _tileGap,
+            _screenPadding,
+            _space28,
+          ),
+          children: [
+            Text(scope, style: TextStyle(color: _muted, fontSize: 13)),
+            const SizedBox(height: _tileGap),
+            Row(
+              children: [
+                Expanded(
+                  child: _SummaryMetric(
+                    label: _strings.totalCost,
+                    value: _formatYen(_grossYen),
+                  ),
+                ),
+                const SizedBox(width: _tileGap),
+                Expanded(
+                  child: _SummaryMetric(
+                    label: showDeductible
+                        ? _strings.deductibleAmount
+                        : _strings.recordCount,
+                    value: showDeductible
+                        ? _formatYen(_deductibleYen)
+                        : _strings.count(_records.length),
+                  ),
+                ),
+              ],
+            ),
+            if (showDeductible) ...[
+              const SizedBox(height: _tileGap),
+              _SummaryMetric(
+                label: _strings.recordCount,
+                value: _strings.count(_records.length),
+              ),
+            ],
+            const SizedBox(height: _sectionGap),
+            _SettingsSectionTitle(_strings.fuelHistory),
+            if (widget.onEditRecord != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: _tileGap),
+                child: Text(
+                  _strings.editFromDetail,
+                  style: TextStyle(color: _muted, fontSize: 12),
+                ),
+              ),
+            if (_records.isEmpty)
+              Text(
+                _strings.noCategoryRecords,
+                style: TextStyle(color: _muted, height: 1.4),
+              )
+            else
+              for (final record in _records) ...[
+                _CategoryFillTile(
+                  record: record,
+                  onTap: widget.onEditRecord == null
+                      ? null
+                      : () => _edit(record),
+                ),
+                const SizedBox(height: _tileGap),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryFillTile extends StatelessWidget {
+  const _CategoryFillTile({required this.record, this.onTap});
+
+  final FuelRecord record;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(_radiusSm),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radiusSm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_formatDateShort(record.date)} ${record.carName}',
+                      style: TextStyle(
+                        color: _ink,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: _space4),
+                    Text(
+                      '${_formatVolume(record.liters)} ・ ${record.categoryBadgeLabel}',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: _space8),
+              Text(
+                _formatYen(record.amountYen),
+                style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: _space4),
+                Icon(Icons.chevron_right, color: _muted),
+              ],
             ],
           ),
         ),
@@ -5426,6 +6111,40 @@ class _SettingsPageState extends State<SettingsPage> {
           record.memo,
         ],
     ];
+    final spends = categorySpendOf(_records);
+    final totalAmount = _records.fold<int>(
+      0,
+      (sum, record) => sum + record.amountYen,
+    );
+    final totalDeductible = _records.fold<int>(
+      0,
+      (sum, record) => sum + record.deductibleAmountYen,
+    );
+    rows
+      ..add(<dynamic>[])
+      ..add(<dynamic>[
+        'category_total',
+        'category',
+        'records',
+        'amount_yen',
+        'deductible_amount_yen',
+      ]);
+    for (final spend in spends) {
+      rows.add(<dynamic>[
+        'category_total',
+        spend.category.csvValue,
+        spend.count,
+        spend.grossYen,
+        spend.deductibleYen,
+      ]);
+    }
+    rows.add(<dynamic>[
+      'category_total',
+      'all',
+      _records.length,
+      totalAmount,
+      totalDeductible,
+    ]);
     final csv = const CsvEncoder(addBom: true).convert(rows);
     final documents = await _appDocumentsDirectory();
     final exportsDir = Directory(p.join(documents.path, 'exports'));
@@ -5506,6 +6225,8 @@ class _SettingsPageState extends State<SettingsPage> {
         'generated': _strings.generated,
         'annualSummary': _strings.annualSummary,
         'byVehicle': _strings.byVehicle,
+        'byCategory': _strings.byCategory,
+        'categoryShort': _strings.categoryShort,
         'fuelHistory': _strings.fuelHistory,
         'vehicle': _strings.vehicle,
         'records': _strings.recordCount,
@@ -5530,6 +6251,18 @@ class _SettingsPageState extends State<SettingsPage> {
             .where((record) => record.hasReceipt)
             .length,
       },
+      'categories': [
+        for (final spend in categorySpendOf(yearlyRecords))
+          {
+            'name': spend.category.label,
+            'category': spend.category.csvValue,
+            'recordCount': spend.count,
+            'amountYen': spend.grossYen,
+            'totalCost': _formatYen(spend.grossYen),
+            'deductibleAmountYen': spend.deductibleYen,
+            'deductibleCost': _formatYen(spend.deductibleYen),
+          },
+      ],
       'cars': [
         for (final car in _cars)
           {
@@ -5574,6 +6307,8 @@ class _SettingsPageState extends State<SettingsPage> {
             'amountYen': record.amountYen,
             'totalCost': _formatYen(record.amountYen),
             'expenseCategory': record.expenseCategory.label,
+            'categoryCost':
+                '${record.expenseCategory.label} ${_formatYen(record.deductibleAmountYen)}',
             'businessUsePercent': record.businessUsePercent,
             'deductibleAmountYen': record.deductibleAmountYen,
             'deductibleCost': _formatYen(record.deductibleAmountYen),
