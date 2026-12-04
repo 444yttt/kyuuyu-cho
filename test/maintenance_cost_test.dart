@@ -206,6 +206,29 @@ void main() {
     expect(extended.where((month) => month.year == 2028), isEmpty);
   });
 
+  test('maintenance csv keeps the old columns and appends end_date', () {
+    final now = DateTime(2026, 12, 3);
+    final openEnded = _cost(
+      amountYen: 10000,
+      startDate: DateTime(2026, 1, 1),
+      recurrence: CostRecurrence.monthly,
+    );
+    final bounded = MaintenanceCost(
+      id: 'bounded',
+      carId: 'car_work',
+      kind: MaintenanceKind.inspection,
+      amountYen: 50000,
+      startDate: DateTime(2026, 12, 1),
+      endDate: DateTime(2027, 1, 31),
+    );
+    final rows = maintenanceCsvRows([openEnded, bounded], now);
+    expect(rows.first.last, 'end_date');
+    expect(rows.first.length, 13);
+    expect(rows[1][5], '2026-01-01');
+    expect(rows[1].last, '');
+    expect(rows[2].last, '2027-01-31');
+  });
+
   test('old fuel backups without maintenance still load', () {
     final records = [
       FuelRecord.fromJson({

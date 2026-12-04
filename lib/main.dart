@@ -98,6 +98,26 @@ Color _deepRed = _darkPalette.deepRed;
 Brightness _activeBrightness = Brightness.dark;
 const _bodyFont = 'ElmsSans';
 const _displayFont = 'ElmsSans';
+
+TextStyle _appTextStyle(
+  BuildContext context, {
+  required Color color,
+  double? fontSize,
+  FontWeight? fontWeight,
+}) {
+  return DefaultTextStyle.of(context).style.copyWith(
+    color: color,
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    fontFamily: _bodyFont,
+    fontFamilyFallback: const [
+      'Hiragino Sans',
+      'Hiragino Kaku Gothic ProN',
+      'Hiragino Sans GB',
+    ],
+  );
+}
+
 const double _space4 = 4;
 const double _space8 = 8;
 const double _space12 = 12;
@@ -1773,6 +1793,52 @@ int maintenanceOccurrencesInPeriod(
     }
   }
   return maintenanceOccurrenceCount(cost, start, end);
+}
+
+String _csvDay(DateTime date) {
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  return '${date.year}-$month-$day';
+}
+
+List<List<dynamic>> maintenanceCsvRows(
+  Iterable<MaintenanceCost> costs,
+  DateTime now,
+) {
+  return [
+    [
+      'maintenance',
+      'id',
+      'car_id',
+      'kind',
+      'recurrence',
+      'start_date',
+      'amount_yen',
+      'occurrences_this_year',
+      'year_amount_yen',
+      'expense_category',
+      'business_use_percent',
+      'memo',
+      'end_date',
+    ],
+    for (final cost in costs)
+      [
+        'maintenance',
+        cost.id,
+        cost.carId,
+        cost.kind.name,
+        cost.recurrence.name,
+        _csvDay(cost.startDate),
+        cost.amountYen,
+        maintenanceOccurrencesInPeriod(cost, SpendPeriod.year, now),
+        cost.amountYen *
+            maintenanceOccurrencesInPeriod(cost, SpendPeriod.year, now),
+        cost.expenseCategory.csvValue,
+        cost.businessUsePercent,
+        cost.memo,
+        cost.endDate == null ? '' : _csvDay(cost.endDate!),
+      ],
+  ];
 }
 
 int maintenanceAmountInPeriod(
@@ -3645,18 +3711,25 @@ class _HeroMetric extends StatelessWidget {
             child: RichText(
               maxLines: 1,
               text: TextSpan(
-                style: TextStyle(color: _ink),
+                style: _appTextStyle(context, color: _ink),
                 children: [
                   TextSpan(
                     text: value,
-                    style: TextStyle(
+                    style: _appTextStyle(
+                      context,
+                      color: _ink,
                       fontSize: valueFontSize,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                   TextSpan(
                     text: ' $unit',
-                    style: TextStyle(fontSize: 12, color: _muted),
+                    style: _appTextStyle(
+                      context,
+                      color: _muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ],
               ),
@@ -4590,18 +4663,25 @@ class _EfficiencyStatTile extends StatelessWidget {
                 child: RichText(
                   maxLines: 1,
                   text: TextSpan(
-                    style: TextStyle(color: _ink),
+                    style: _appTextStyle(context, color: _ink),
                     children: [
                       TextSpan(
                         text: value,
-                        style: TextStyle(
+                        style: _appTextStyle(
+                          context,
+                          color: _ink,
                           fontSize: 25,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
                       TextSpan(
                         text: ' $unit',
-                        style: TextStyle(color: _muted, fontSize: 12),
+                        style: _appTextStyle(
+                          context,
+                          color: _muted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ],
                   ),
@@ -5385,9 +5465,13 @@ class _MonthCategoryBar extends StatelessWidget {
               child: SizedBox(
                 height: 10,
                 width: double.infinity,
-                child: total <= 0
-                    ? ColoredBox(color: _line)
-                    : Row(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(color: _line),
+                    if (total > 0)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (final category in ExpenseCategory.values)
                             if (totals.yenFor(category) > 0)
@@ -5395,20 +5479,26 @@ class _MonthCategoryBar extends StatelessWidget {
                                 flex: totals.yenFor(category),
                                 child: ColoredBox(
                                   color: categoryAccent(category),
+                                  isAntiAlias: false,
                                 ),
                               ),
                           if (totals.maintenanceYen > 0)
                             Expanded(
                               flex: totals.maintenanceYen,
-                              child: ColoredBox(color: _deepRed),
+                              child: ColoredBox(
+                                color: _deepRed,
+                                isAntiAlias: false,
+                              ),
                             ),
                           if (remainder > 0)
                             Expanded(
                               flex: remainder,
-                              child: ColoredBox(color: _line),
+                              child: const SizedBox.shrink(),
                             ),
                         ],
                       ),
+                  ],
+                ),
               ),
             ),
             if (total > 0) ...[
@@ -8349,41 +8439,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final reportNow = DateTime.now();
     rows
       ..add(<dynamic>[])
-      ..add(<dynamic>[
-        'maintenance',
-        'id',
-        'car_id',
-        'kind',
-        'recurrence',
-        'start_date',
-        'amount_yen',
-        'occurrences_this_year',
-        'year_amount_yen',
-        'expense_category',
-        'business_use_percent',
-        'memo',
-      ]);
-    for (final cost in _maintenance) {
-      final occurrences = maintenanceOccurrencesInPeriod(
-        cost,
-        SpendPeriod.year,
-        reportNow,
-      );
-      rows.add(<dynamic>[
-        'maintenance',
-        cost.id,
-        cost.carId,
-        cost.kind.name,
-        cost.recurrence.name,
-        '${cost.startDate.year}-${cost.startDate.month.toString().padLeft(2, '0')}-${cost.startDate.day.toString().padLeft(2, '0')}',
-        cost.amountYen,
-        occurrences,
-        cost.amountYen * occurrences,
-        cost.expenseCategory.csvValue,
-        cost.businessUsePercent,
-        cost.memo,
-      ]);
-    }
+      ..addAll(maintenanceCsvRows(_maintenance, reportNow));
     final csv = const CsvEncoder(addBom: true).convert(rows);
     final documents = await _appDocumentsDirectory();
     final exportsDir = Directory(p.join(documents.path, 'exports'));
