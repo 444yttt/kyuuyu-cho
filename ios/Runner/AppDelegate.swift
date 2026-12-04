@@ -303,6 +303,8 @@ private enum AnnualReportPdfWriter {
     let generatedAt = textValue(payload["generatedAt"], fallback: "Generated date unavailable")
     let totals = dictionaryValue(payload["totals"])
     let cars = arrayOfDictionaries(payload["cars"])
+    let categories = arrayOfDictionaries(payload["categories"])
+    let maintenance = arrayOfDictionaries(payload["maintenance"])
     let records = arrayOfDictionaries(payload["records"])
     let labels = dictionaryValue(payload["labels"])
     let contentWidth = pageBounds.width - (margin * 2)
@@ -512,6 +514,54 @@ private enum AnnualReportPdfWriter {
     drawSectionTitle(label("annualSummary", fallback: "年間サマリー"))
     drawKeyValueGrid(summaryItems(from: totals, records: records, cars: cars, labels: labels))
 
+    if !categories.isEmpty {
+      drawSectionTitle(label("byCategory", fallback: "区分別"))
+      let categoryRows = categories.map { category in
+        [
+          textValue(firstValue(in: category, keys: ["name", "category"]), fallback: "-"),
+          textValue(firstValue(in: category, keys: ["recordCount", "count"]), fallback: "-"),
+          textValue(firstValue(in: category, keys: ["totalCost", "amount"]), fallback: "-"),
+          textValue(firstValue(in: category, keys: ["deductibleCost", "deductibleAmountYen"]), fallback: "-")
+        ]
+      }
+      drawTable(
+        headers: [
+          label("categoryShort", fallback: "区分"),
+          label("records", fallback: "件数"),
+          label("totalCost", fallback: "総額"),
+          label("deductibleAmount", fallback: "経費対象")
+        ],
+        rows: categoryRows,
+        columnWidths: [180, 70, 130, 135.2]
+      )
+      y += 18
+    }
+
+    if !maintenance.isEmpty {
+      drawSectionTitle(label("maintenance", fallback: "維持費"))
+      let maintenanceRows = maintenance.map { item in
+        [
+          textValue(firstValue(in: item, keys: ["name", "kind"]), fallback: "-"),
+          textValue(firstValue(in: item, keys: ["recurrence"]), fallback: "-"),
+          textValue(firstValue(in: item, keys: ["occurrences", "count"]), fallback: "-"),
+          textValue(firstValue(in: item, keys: ["eachAmount", "amount"]), fallback: "-"),
+          textValue(firstValue(in: item, keys: ["periodAmount", "totalCost"]), fallback: "-")
+        ]
+      }
+      drawTable(
+        headers: [
+          label("maintenance", fallback: "維持費"),
+          label("occurrences", fallback: "繰り返し"),
+          label("records", fallback: "回数"),
+          label("perOccurrence", fallback: "1回"),
+          label("totalCost", fallback: "期間合計")
+        ],
+        rows: maintenanceRows,
+        columnWidths: [110, 80, 70, 120, 135.2]
+      )
+      y += 18
+    }
+
     drawSectionTitle(label("byVehicle", fallback: "車両別"))
     let carRows = cars.map { car in
       [
@@ -538,6 +588,7 @@ private enum AnnualReportPdfWriter {
       [
         textValue(firstValue(in: record, keys: ["date", "refueledAt", "createdAt"]), fallback: "-"),
         textValue(firstValue(in: record, keys: ["carName", "car", "vehicle"]), fallback: "-"),
+        textValue(firstValue(in: record, keys: ["expenseCategory", "category"]), fallback: "-"),
         textValue(firstValue(in: record, keys: ["volume", "liters", "amount"]), fallback: "-"),
         textValue(firstValue(in: record, keys: ["totalCost", "cost", "payment"]), fallback: "-"),
         textValue(firstValue(in: record, keys: ["deductibleCost", "deductibleAmountYen"]), fallback: "-")
@@ -547,12 +598,13 @@ private enum AnnualReportPdfWriter {
       headers: [
         label("date", fallback: "日付"),
         label("vehicle", fallback: "車両"),
+        label("categoryShort", fallback: "区分"),
         label("fuelAmount", fallback: "給油量"),
         label("totalCost", fallback: "総額"),
         label("deductibleAmount", fallback: "経費対象")
       ],
       rows: recordRows,
-      columnWidths: [82, 160, 82, 95, 96]
+      columnWidths: [74, 128, 52, 72, 94, 95.2]
     )
     drawFooter()
   }

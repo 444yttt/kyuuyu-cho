@@ -35,13 +35,18 @@ void main() {
   testWidgets('shows the fuel log home screen and efficiency detail', (
     WidgetTester tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(const KyuuyuChoApp());
     await tester.pumpAndSettle();
 
     expect(find.text('KYUYUCHO'), findsOneWidget);
     expect(find.text('平均燃費'), findsOneWidget);
-    expect(find.text('給油履歴'), findsOneWidget);
-    expect(find.text('今年'), findsOneWidget);
+    expect(find.text('今年'), findsWidgets);
+    expect(find.text('今年の給油履歴'), findsOneWidget);
 
     await tester.tap(find.text('平均燃費'));
     await tester.pumpAndSettle();
